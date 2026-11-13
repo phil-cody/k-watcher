@@ -124,6 +124,7 @@ const WITH_PLACEHOLDERS = [
   { path: 'logs.firstRequestNow' },
   { path: 'logs.awaitingWindow' },
   { path: 'logs.windowClosed' },
+  { path: 'logs.emptyListing' },
   { path: 'logs.noCardsInPage' },
   { path: 'logs.noCardsAtAll' },
   { path: 'logs.structureBroken', placeholders: ['url', 'details'] },

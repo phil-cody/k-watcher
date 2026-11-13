@@ -330,3 +330,18 @@ test('служебные функции HTML работают предсказу
   assert.equal(textOf(paragraphs[0]), 'Привет мир');
   assert.ok(detectPageAnomaliesDetailed('<html><body>Access denied</body></html>').hard.some((entry) => entry.kind === 'access-denied'));
 });
+
+test('парсер распознаёт сообщение о пустой категории в тексте страницы', () => {
+  const message = 'Нет ни одного доступного проекта в выбранных категориях.';
+  const html = '<html><body><main>Нет ни одного <strong>доступного проекта</strong> в выбранных&nbsp;категориях.</main></body></html>';
+  const parsed = parseListingHtml(html, { sourceUrl: SOURCE_URL });
+  assert.equal(parsed.confirmedEmpty, true);
+  assert.equal(parsed.structure.strategy, 'empty-listing');
+  assert.deepEqual(parsed.jobs, []);
+  assert.deepEqual(parsed.warnings, []);
+
+  const scriptOnly = parseListingHtml(`<html><body><script>const message = "${message}";</script></body></html>`, {
+    sourceUrl: SOURCE_URL
+  });
+  assert.equal(scriptOnly.confirmedEmpty, false);
+});

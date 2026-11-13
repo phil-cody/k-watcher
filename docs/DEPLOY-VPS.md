@@ -4,6 +4,9 @@
 и обновляется без потери состояния. Все команды проверены по текущей версии проекта
 (Node.js ≥ 20.6, зависимостей нет).
 
+Если бот уже установлен и вы вошли по SSH как `root`, начните с
+[обновления существующей установки](#обновление-существующей-установки-из-root).
+
 - [0. Что понадобится](#0-что-понадобится)
 - [1. Выбор сервера](#1-выбор-сервера)
 - [2. Первичная настройка VPS](#2-первичная-настройка-vps)
@@ -140,7 +143,7 @@ git push -u origin main
 > Убедитесь, что `.gitignore` исключает `.env` и `data/` — они не должны попасть в репозиторий.
 > Проверка: `git status --porcelain | grep -E '\.env|data/'` не должен ничего вернуть.
 
-На сервере:
+На новом сервере после создания пользователя `kwork` в разделе 2:
 
 ```bash
 sudo mkdir -p /opt/kwork-watcher
@@ -452,6 +455,77 @@ curl -fsS -m 10 "https://hc-ping.com/<ваш-uuid>" >/dev/null
 ---
 
 ## 10. Обновление версии
+
+### Короткие команды с Mac
+
+Если вы подключаетесь к VPS по SSH как `root`, добавьте в `~/.ssh/config`:
+
+```sshconfig
+Host kwork-vps
+  HostName 5.189.140.17
+  User root
+```
+
+Добавьте в `~/.zshrc`:
+
+```zsh
+alias kw-vps='ssh kwork-vps'
+alias kw-logs='ssh -t kwork-vps journalctl -fu kwork-bot.service'
+alias kw-status='ssh kwork-vps systemctl status kwork-bot.service --no-pager'
+
+kw-deploy() {
+  local repo
+  repo=$(git rev-parse --show-toplevel) || return
+  if [[ ! -f "$repo/scripts/deploy-vps.sh" ]] || [[ $(git branch --show-current) != main ]]; then
+    print -u2 'Откройте репозиторий kwork-watcher на ветке main.'
+    return 1
+  fi
+  git push origin main &&
+    ssh kwork-vps 'bash -s' < "$repo/scripts/deploy-vps.sh"
+}
+```
+
+Выполните `source ~/.zshrc` и проверьте вход через `kw-vps`. После коммита в
+`main` запускайте `kw-deploy` из репозитория. Команда отправляет коммиты в GitHub,
+обновляет серверную копию, запускает тесты от пользователя службы и перезапускает
+бота после успешных тестов. Локальные изменения отслеживаемых файлов на VPS
+восстанавливаются через Git autostash. Отдельная копия `config/default.json`
+сохраняется в `/root/`. Если восстановление вызовет конфликт, команда остановится
+до перезапуска. `kw-status` показывает состояние службы, `kw-logs` открывает журнал.
+
+### Обновление существующей установки из root
+
+Используйте имя пользователя и путь из действующей службы. На уже настроенном VPS
+пользователь службы может называться `kwork-watcher`.
+
+```bash
+systemctl show kwork-bot.service -p User -p Group -p WorkingDirectory -p ExecStart
+cd /opt/kwork-watcher/app
+git -c safe.directory="$PWD" status -sb
+git -c safe.directory="$PWD" remote -v
+```
+
+Если `WorkingDirectory` отличается, перейдите в указанный службой каталог.
+Если `git status` сообщает, что это не Git-репозиторий, установка могла быть
+из архива. Используйте раздел [10.3](#103-обновление-из-архива).
+При локальных изменениях сначала проверьте их и сохраните. Для чистой Git-копии
+с настроенным upstream выполните обновление из-под владельца каталога, чтобы новые
+файлы принадлежали ему:
+
+```bash
+owner=$(stat -c '%U' "$PWD")
+runuser -u "$owner" -- git pull --ff-only &&
+  /usr/bin/node --test &&
+  systemctl restart kwork-bot.service
+```
+
+Перед обновлением сделайте резервную копию `data/`, `.env` и `config/` по разделу
+[11](#11-резервное-копирование). После запуска проверьте журнал и модель:
+
+```bash
+journalctl -u kwork-bot.service -n 30 --no-pager
+runuser -u "$(systemctl show kwork-bot.service -p User --value)" -- /usr/bin/node src/index.js model-check
+```
 
 ### 10.1 Обновление из Git
 

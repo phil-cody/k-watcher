@@ -658,3 +658,18 @@ test('пагинация выключена — запрашивается то�
     await cleanup();
   }
 });
+
+test('подтверждённая пустая выдача завершает цикл без ошибки разбора', async () => {
+  const html = '<html><body><main>Нет ни одного доступного проекта в выбранных категориях.</main></body></html>';
+  const notifier = makeNotifier();
+  const { runner, cleanup } = await makeRunner({ html, notifier });
+  try {
+    const summary = await runner.runOnce();
+    assert.equal(summary.structureOk, true);
+    assert.equal(summary.newJobs, 0);
+    assert.deepEqual(summary.errors, []);
+    assert.deepEqual(notifier.sent, []);
+  } finally {
+    await cleanup();
+  }
+});

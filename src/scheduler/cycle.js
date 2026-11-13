@@ -307,8 +307,13 @@ export function createCycleRunner({
           throw new Error(`Обнаружены признаки блокировки/CAPTCHA: ${parsed.anomalies.join(', ')}`);
         }
 
+        if (parsed.confirmedEmpty) {
+          logger?.info(t('logs.emptyListing'), { url });
+          break;
+        }
+
         if (parsed.jobs.length === 0) {
-          // Пустая страница: либо конец пагинации, либо смена разметки.
+          // Без явного сообщения сайта первый пустой результат считаем ошибкой разбора.
           if (url !== entry.url) {
             logger?.info(t('logs.noCardsInPage'), { url });
           } else {

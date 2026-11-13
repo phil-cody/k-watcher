@@ -21,6 +21,8 @@ import {
 } from './normalize.js';
 import { createHash } from 'node:crypto';
 
+const EMPTY_LISTING_MESSAGE = /(?:^|\s)Нет ни одного доступного проекта в выбранных категориях(?=[\s.!]|$)/iu;
+
 const FIELD_KEY_HINTS = [
   // Порядок важен: бюджет проверяется до заголовка, иначе data-budget-text
   // классифицировался бы как заголовок по общему шаблону /^text$|name$/.
@@ -343,7 +345,7 @@ export function extractJobFromJsonLd(entry, context) {
  *  2) JSON-LD;
  *  3) разметка DOM (data-* атрибуты, классы, ссылки) как запасной вариант.
  *
- * @returns {{jobs: object[], structure: object, anomalies: string[], softAnomalies: object[], warnings: string[], title: string|null}}
+ * @returns {{jobs: object[], confirmedEmpty: boolean, structure: object, anomalies: string[], softAnomalies: object[], warnings: string[], title: string|null}}
  */
 export function parseListingHtml(
   html,
@@ -421,8 +423,16 @@ export function parseListingHtml(
     }
   }
 
+  const confirmedEmpty = jobs.length === 0 && anomalies.length === 0 &&
+    EMPTY_LISTING_MESSAGE.test(textOf(findElement(doc, (node) => node.tag === 'body') ?? doc));
+  if (confirmedEmpty) {
+    strategy = 'empty-listing';
+    warnings.length = 0;
+  }
+
   return {
     jobs,
+    confirmedEmpty,
     pageInfo,
     structure: {
       strategy,
