@@ -212,9 +212,9 @@ test('три подряд неразобранные структуры безо
   await scheduler.tick();
   await scheduler.tick();
   const third = await scheduler.tick();
-  assert.equal(third.action, 'requested');
+  assert.equal(third.action, 'stopped');
   assert.equal(scheduler.stopReason, STOP_REASONS.STRUCTURE_CHANGED);
-  assert.equal(scheduler.status, SCHEDULER_STATE.PAUSED);
+  assert.equal(scheduler.status, SCHEDULER_STATE.STOPPED);
 });
 
 test('команды pause и resume меняют состояние', async () => {
@@ -616,4 +616,27 @@ test('state содержит windowOpen — состояние окна пере
   });
   await restarted.trackWindowBoundary();
   assert.equal(events.length, 0, 'после перезапуска ложного «открылось» быть не должно');
+});
+
+test('пауза прерывает ожидание перед дополнительной страницей', async () => {
+  let notifyWait;
+  const waiting = new Promise((resolve) => { notifyWait = resolve; });
+  let extraPageAllowed;
+  const scheduler = makeScheduler({
+    now: () => msk(10, 0),
+    sleep: (_ms, signal) => new Promise((resolve) => {
+      signal.addEventListener('abort', resolve, { once: true });
+      notifyWait();
+    }),
+    onCycle: async ({ beforeAdditionalPage }) => {
+      extraPageAllowed = await beforeAdditionalPage();
+      scheduler.stopLoop();
+      return { structureOk: true };
+    }
+  });
+  const run = scheduler.run();
+  await waiting;
+  scheduler.pause();
+  await run;
+  assert.equal(extraPageAllowed, false);
 });

@@ -138,7 +138,7 @@ test('assessProfile сообщает о неполном профиле и не 
 test('нет описания и макета — это неизвестное, а не выдуманные детали', () => {
   const analysis = analyzeJob(
     makeJob({
-      title: 'Доработка сайта',
+      title: 'Доработка вёрстки сайта',
       description: null,
       missingFields: ['description', 'clientName']
     }),
@@ -287,4 +287,22 @@ test('containsPhrase не ловит подстроки внутри слов', 
   assert.equal(containsPhraseForTest('email рассылка', 'AI'), false);
   assert.equal(containsPhraseForTest('нужен AI-модуль', 'AI'), true);
   assert.equal(containsPhraseForTest('разработка SaaS сервиса', 'SaaS'), true);
+});
+
+test('требуемый backend не исчезает из анализа из-за отрицания другого термина', () => {
+  const job = makeJob({ title: 'Разработка backend', description: 'API не требуется. Нужна серверная логика.' });
+  assert.equal(analyzeJob(job, completeProfile).verdict, 'не подходит');
+  const backendProfile = { ...completeProfile, excluded_work: [], matching_preferences: { positive_keywords: ['backend'] } };
+  assert.notEqual(analyzeJob(job, backendProfile).verdict, 'не подходит');
+});
+
+test('нижняя граница бюджета и иностранная валюта не дают ложный вывод о минимуме', () => {
+  const from = makeJob({ budget: { currency: 'RUB', min: 100, max: null, isFrom: true, text: 'от 100 ₽' } });
+  const foreign = makeJob({ budget: { currency: 'USD', min: 5000, max: 5000, text: '5000 USD' } });
+  for (const job of [from, foreign]) {
+    const analysis = analyzeJob(job, completeProfile);
+    assert.equal(analysis.budget.belowMinimum, false);
+    assert.equal(analysis.budget.meetsMinimum, false);
+    assert.ok(analysis.inferences.positive.every((line) => !line.includes('Бюджет не ниже')));
+  }
 });

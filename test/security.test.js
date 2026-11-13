@@ -18,7 +18,7 @@ import { createLogger, redact } from '../src/util/logger.js';
 import { createTexts } from '../src/texts/texts.js';
 import { describeAnomalyDiagnostics } from '../src/parser/anomaly-detector.js';
 import { renderJobMessage, renderJobMessages } from '../src/telegram/format.js';
-import { analyzeAndDraft } from '../src/analysis/compose-analysis.js';
+import { analyzeReport } from '../src/analysis/compose-analysis.js';
 import { createCycleRunner } from '../src/scheduler/cycle.js';
 import { JobStore } from '../src/storage/job-store.js';
 import { KworkListingParser } from '../src/parser/job-parser.js';
@@ -282,7 +282,7 @@ test('окно опроса и интервал не выходят за под�
 test('сообщение не содержит ничего, кроме данных задания и анализа', async () => {
   const job = makeFixtureJob();
   const profile = makeFixtureProfile();
-  const analysis = await analyzeAndDraft(job, profile, { config: {} });
+  const analysis = await analyzeReport(job, profile, { config: {} });
   const messages = renderJobMessages(job, analysis, { texts });
   const all = messages.join('\n');
 
@@ -304,7 +304,7 @@ test('сообщение не содержит ничего, кроме данн
 test('подписи метрик соответствуют данным (предложения ≠ заказы)', async () => {
   const job = makeFixtureJob({ extra: { status: 'active', offersCount: 11, kworkCount: 3, views: 50, maxDays: 7, timeLeft: '1 д.' } });
   const profile = makeFixtureProfile();
-  const analysis = await analyzeAndDraft(job, profile, { config: {} });
+  const analysis = await analyzeReport(job, profile, { config: {} });
   const message = renderJobMessage(job, analysis, { texts });
 
   assert.match(message, /предложений к заданию: 11/, 'offersCount — это предложения к заданию');
@@ -317,7 +317,7 @@ test('для заказчика показываются предложения 
     client: { name: 'client_one', meta: 'https://kwork.ru/user/client_one' },
     extra: { status: 'active', offersCount: 4, kworkCount: 12, views: 100, maxDays: 5, timeLeft: '1 д.' }
   });
-  const analysis = await analyzeAndDraft(job, makeFixtureProfile(), { config: {} });
+  const analysis = await analyzeReport(job, makeFixtureProfile(), { config: {} });
   const message = renderJobMessage(job, analysis, { texts });
 
   assert.match(message, /Заказчик/);
@@ -332,9 +332,8 @@ test('для заказчика показываются предложения 
 
 test('в сообщении видно, что страница задания не открывалась', async () => {
   const job = makeFixtureJob();
-  const analysis = await analyzeAndDraft(job, makeFixtureProfile(), { config: {} });
+  const analysis = await analyzeReport(job, makeFixtureProfile(), { config: {} });
   const message = renderJobMessage(job, analysis, { texts });
   assert.match(message, /страница задания не открывалась/);
-  assert.match(message, /Черновик отклика/);
-  assert.match(message, /на Kwork не отправлен/);
+  assert.doesNotMatch(message, /Черновик отклика/);
 });

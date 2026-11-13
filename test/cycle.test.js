@@ -12,7 +12,7 @@ import { KworkListingParser } from '../src/parser/job-parser.js';
 import { createCategoryCatalog } from '../src/storage/category-store.js';
 import { loadCategoryCatalogFile } from '../src/storage/category-catalog.js';
 import { createCycleRunner } from '../src/scheduler/cycle.js';
-import { analyzeAndDraft } from '../src/analysis/compose-analysis.js';
+import { analyzeReport } from '../src/analysis/compose-analysis.js';
 import { renderJobMessage } from '../src/telegram/format.js';
 import { SourceError } from '../src/source/kwork-html-source.js';
 
@@ -306,7 +306,7 @@ test('страница с CAPTCHA останавливает цикл ошибк
   }
 });
 
-test('в сообщении по каждому новому заданию есть черновик и пометка о ручной проверке', async () => {
+test('отчёт по каждому заданию содержит факты и вывод без черновика', async () => {
   const html = fixture('listing-standard.html');
   const notifier = makeNotifier();
   const { runner, cleanup } = await makeRunner({ html, notifier });
@@ -323,8 +323,7 @@ test('в сообщении по каждому новому заданию ес
       assert.match(message, /📌 <b>Факты из карточки<\/b>/);
       assert.match(message, /🧭 <b>Вывод<\/b>/);
       assert.match(message, /❓ <b>Неизвестно<\/b>/);
-      assert.match(message, /✍️ <b>Черновик отклика<\/b> \(только для ручной проверки, на Kwork не отправлен\)/);
-      assert.match(message, /На Kwork ничего не отправлено/);
+      assert.doesNotMatch(message, /✍️ <b>Черновик отклика<\/b> \(только для ручной проверки, на Kwork не отправлен\)/);
       // Разметка должна быть корректной: без незакрытых тегов.
       assert.equal((message.match(/<b>/g) ?? []).length, (message.match(/<\/b>/g) ?? []).length);
     }
@@ -351,10 +350,10 @@ function splitJobsMessages(chunks) {
 test('анализ с эвристикой не делает сетевых вызовов и помечает провайдера', async () => {
   const parser = new KworkListingParser({});
   const parsed = parser.parse(fixture('listing-standard.html'), { sourceUrl: 'https://kwork.ru/projects' });
-  const analysis = await analyzeAndDraft(parsed.jobs[0], profile, { modelAdapter: null, config: { ...config, dataDir: tmpdir() } });
+  const analysis = await analyzeReport(parsed.jobs[0], profile, { modelAdapter: null, config: { ...config, dataDir: tmpdir() } });
   assert.equal(analysis.modelUsed, false);
   assert.equal(analysis.provider, 'heuristic');
-  assert.equal(analysis.draft.sentToKwork, false);
+  assert.equal(analysis.draft, null);
   const message = renderJobMessage(parsed.jobs[0], analysis);
   assert.match(message, /Рекомендация: /);
 });

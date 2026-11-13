@@ -145,12 +145,13 @@ export class TelegramClient {
   }
 
   /** Отправка только в личный чат пользователя (или явно заданный chat id). */
-  async sendMessage(text, { chatId = this.chatId, parseMode = 'HTML', disableNotification = false } = {}) {
+  async sendMessage(text, { chatId = this.chatId, parseMode = 'HTML', disableNotification = false, replyMarkup = null } = {}) {
     if (!chatId) throw new TelegramError('Неизвестен chat id: сначала отправьте боту /start.');
     return this.call('sendMessage', {
       chat_id: chatId,
       text,
       ...(parseMode ? { parse_mode: parseMode } : {}),
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
       disable_notification: disableNotification,
       disable_web_page_preview: true
     });
@@ -168,7 +169,7 @@ export class TelegramClient {
   async pollOnce({ timeoutSeconds = 30, signal = null } = {}) {
     const result = await this.call(
       'getUpdates',
-      { offset: this.offset || undefined, timeout: timeoutSeconds, allowed_updates: ['message'] },
+      { offset: this.offset || undefined, timeout: timeoutSeconds, allowed_updates: ['message', 'callback_query'] },
       // Запас обязателен: Telegram держит соединение открытым всё время long polling,
       // и таймаут клиента должен быть заметно больше. Иначе получаем ложные таймауты.
       { timeoutMs: longPollTimeoutMs(timeoutSeconds) }
@@ -177,6 +178,16 @@ export class TelegramClient {
     const denied = [];
     for (const update of result ?? []) {
       this.offset = Math.max(this.offset, (update.update_id ?? 0) + 1);
+      const callback = update.callback_query;
+      if (callback) {
+        messages.push({
+          callbackId: callback.id,
+          callbackData: callback.data,
+          fromId: callback.from?.id,
+          chatId: callback.message?.chat?.id
+        });
+        continue;
+      }
       const message = update.message;
       if (!message) continue;
       const fromId = message.from?.id ?? null;

@@ -90,18 +90,11 @@ export function countContentSections(text) {
   const listCount = numbered.length >= 3 ? numbered.length : bullets.length >= 3 ? bullets.length : 0;
 
   // Берём максимум из явных упоминаний и списка: заказчики перечисляют блоки по-разному.
-  const candidates = [explicitCount, explicitPagesCount, listCount].filter((value) => Number.isFinite(value) && value > 0);
+  const candidates = [explicitCount, explicitPagesCount, explicitCount === null && explicitPagesCount === null ? listCount : 0].filter((value) => Number.isFinite(value) && value > 0);
   if (candidates.length > 0) return Math.max(1, Math.min(Math.max(...candidates), 24));
 
   // 3) Единственная секция упомянута словами: «одной секции», «вёрстка секции», «секцию».
   if (/(секц|одну\s+страниц|одностраничн|лендинг|landing|одна\s+страница)/i.test(source)) return 1;
-
-  // 4) Абзацы: считаем только достаточно длинные фрагменты (больше 80 символов).
-  const paragraphs = source
-    .split(/\n{2,}/)
-    .map((item) => item.trim())
-    .filter((item) => item.length > 80);
-  if (paragraphs.length > 0) return Math.min(paragraphs.length, 12);
 
   return 0;
 }
@@ -179,7 +172,7 @@ export function estimateRate(job, profile, { texts: textsInput = null, reference
 
   // Если явных признаков объёма нет, всё равно даём оценку по минимуму: заказчику нужен
   // ориентир, а честность обеспечивается пометкой «по минимальному объёму».
-  const minimumOnly = sections === 0 && components.length === 0;
+  const minimumOnly = sections === 0 && components.every((component) => component.hours <= 0);
 
   const perSection = Number(rateCard.hoursPerContentSection ?? DEFAULTS.hoursPerContentSection);
   const contentHours = sections * perSection * (urgency ? Number(rateCard.urMultiplyPerSection ?? 1) : 1);

@@ -7,6 +7,8 @@
  *    возобновить опрос. Никаких действий на Kwork он не выполняет.
  */
 
+import { generateProposal } from '../analysis/compose-analysis.js';
+import { splitMessage } from '../telegram/format.js';
 import { formatInZone } from '../util/time.js';
 import { SCHEDULER_STATE } from '../scheduler/scheduler.js';
 import { createHash } from 'node:crypto';
@@ -698,6 +700,9 @@ export async function dispatchCommand(
       if (scheduler) scheduler.pause('по команде пользователя');
       return { action: 'pause', reply: t('commands.pauseReply') };
     case 'resume':
+      if (scheduler && config?.schedule?.pollingEnabled === false) {
+        return { action: null, reply: t('commands.resumeDisabled') };
+      }
       if (scheduler) scheduler.resume();
       return {
         action: 'resume',
@@ -748,6 +753,7 @@ export class KworkWatcherBot {
     client,
     logger = null,
     modelInfo = null,
+    modelAdapter = null,
     modelUsage = null,
     telegramState = null,
     profiles = null,
@@ -776,6 +782,7 @@ export class KworkWatcherBot {
     this.client = client;
     this.logger = logger;
     this.modelInfo = modelInfo;
+    this.modelAdapter = modelAdapter;
     this.modelUsage = modelUsage;
     this.profiles = profiles;
     // Шаблон профиля: отправляется пользователю по /profile template.
@@ -791,6 +798,8 @@ export class KworkWatcherBot {
     this.now = now;
     this.stopping = false;
     this.polling = false;
+    this.schedulerTask = null;
+    this.proposalTasks = new Map();
   }
 
   get state() {
@@ -811,7 +820,47 @@ export class KworkWatcherBot {
     return { profile: this.profile, source: this.profile ? 'fallback' : null };
   }
 
+  async handleProposalCallback({ callbackId, callbackData, fromId, chatId }) {
+    const t = (key) => this.texts.t(`telegram.proposal.${key}`);
+    const approved = this.telegramState?.isApproved(fromId) ?? (Number(fromId) === this.ownerId);
+    const id = /^proposal:([a-f0-9-]{36})$/.exec(callbackData ?? '')?.[1];
+    const request = approved && id && chatId && await this.store.readProposalRequest(id);
+    const allowed = request && request.userId === fromId && request.chatId === chatId;
+    const pending = allowed && this.proposalTasks.get(chatId);
+    await this.client.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: t(!allowed ? 'unavailable' : pending ? 'pending' : 'accepted')
+    }).catch(() => {});
+    if (!allowed || pending || this.proposalTasks.has(chatId)) return;
+    const task = this.sendProposal(chatId, fromId, request.job, t)
+      .catch((error) => {
+        this.logger?.warn(t('failed'), { reason: error.message });
+        return this.reply(chatId, t('failed'));
+      })
+      .finally(() => this.proposalTasks.delete(chatId));
+    this.proposalTasks.set(chatId, task);
+  }
+
+  async sendProposal(chatId, fromId, job, t) {
+    const { profile } = await this.profileFor(fromId);
+    if (!profile) return this.reply(chatId, this.texts.t('commands.onboarding.profileMissing'));
+    if (!this.modelAdapter?.available || this.modelAdapter.provider === 'heuristic') {
+      return this.reply(chatId, t('notConfigured'));
+    }
+    const draft = await generateProposal(job, profile, {
+      modelAdapter: this.modelAdapter,
+      texts: this.texts
+    });
+    if (!draft) return this.reply(chatId, t('failed'));
+    for (const part of splitMessage(`${t('header')}
+
+${draft}`)) {
+      await this.reply(chatId, part, { parseMode: null });
+    }
+  }
+
   async handleIncoming(message) {
+    if (message.callbackId) return this.handleProposalCallback(message);
     // Первое сообщение делает чат известным: без этого уведомления отправлять некуда.
     if (this.client && !this.client.chatId && message.chatId) {
       this.client.chatId = message.chatId;
@@ -852,6 +901,10 @@ export class KworkWatcherBot {
     if (!result) {
       this.logger?.debug(this.texts.t('logs.messageWithoutCommand'));
       return null;
+    }
+    if (result.action === 'resume' && this.scheduler && !this.scheduler.running) {
+      if (this.schedulerTask) await this.schedulerTask;
+      this.runScheduler();
     }
     // Ответ отправляем через reply: сбой сети или блокировки чата не должен
     // прерывать обработку команды — действие уже выполнено, запись состояния будет ниже.
@@ -1060,10 +1113,10 @@ export class KworkWatcherBot {
   }
 
   /** Короткая отправка сообщения в чат: ошибки не должны ломать обработку. */
-  async reply(chatId, text) {
+  async reply(chatId, text, options = {}) {
     if (!this.client || !chatId) return false;
     try {
-      await this.client.sendMessage(text, { chatId });
+      await this.client.sendMessage(text, { chatId, ...options });
       return true;
     } catch (error) {
       this.logger?.warn(this.texts.t('logs.sendFailed'), { reason: error.message });
@@ -1092,16 +1145,25 @@ export class KworkWatcherBot {
     if (this.client && this.config?.telegram?.enabled !== false) {
       tasks.push(this.pollCommands());
     }
-    if (runSchedulerLoop && this.scheduler) {
-      tasks.push(
-        this.scheduler.run().then((result) => {
-          this.logger?.info(this.texts.t('logs.stop'), { result });
-          return result;
-        })
-      );
+    if (runSchedulerLoop && this.scheduler && this.config?.schedule?.pollingEnabled !== false) {
+      tasks.push(this.runScheduler());
     }
     if (tasks.length === 0) throw new Error('Нечего запускать: нет ни планировщика, ни Telegram-клиента.');
     return await Promise.all(tasks);
+  }
+
+  runScheduler() {
+    if (this.schedulerTask || this.stopping) return this.schedulerTask;
+    this.schedulerTask = Promise.resolve().then(() => this.scheduler.run())
+      .then((result) => {
+        this.logger?.info(this.texts.t('logs.stop'), { result });
+        return result;
+      })
+      .catch((error) => {
+        this.logger?.error(this.texts.t('logs.stop'), { reason: error.message });
+      })
+      .finally(() => { this.schedulerTask = null; });
+    return this.schedulerTask;
   }
 
   async pollCommands() {

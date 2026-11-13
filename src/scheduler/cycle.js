@@ -16,7 +16,7 @@
  */
 
 import { renderJobMessages } from '../telegram/format.js';
-import { analyzeAndDraft } from '../analysis/compose-analysis.js';
+import { analyzeReport } from '../analysis/compose-analysis.js';
 import { keyIdsForJob } from '../storage/job-store.js';
 import { applyCategoryName } from '../storage/category-store.js';
 import { buildPollPlan, effectiveCategorySelection } from '../source/poll-plan.js';
@@ -83,10 +83,16 @@ export function createCycleRunner({
   }
 
   /** Отправка с разбивкой на части. Бросает ошибку, если доставить не удалось. */
-  async function deliver(messages, { chatId = null } = {}) {
+  async function deliver(messages, { chatId = null, proposalId = null } = {}) {
     const list = Array.isArray(messages) ? messages : [messages];
-    for (const chunk of list) {
-      await notifier.sendMessage(chunk, chatId ? { chatId, parseMode: 'HTML' } : { parseMode: 'HTML' });
+    for (let index = 0; index < list.length; index += 1) {
+      const options = chatId ? { chatId, parseMode: 'HTML' } : { parseMode: 'HTML' };
+      if (proposalId && index === list.length - 1) {
+        options.replyMarkup = {
+          inline_keyboard: [[{ text: t('telegram.proposal.button'), callback_data: `proposal:${proposalId}` }]]
+        };
+      }
+      await notifier.sendMessage(list[index], options);
     }
   }
 
@@ -137,7 +143,13 @@ export function createCycleRunner({
     const stillPending = [];
     for (const entry of pending) {
       try {
-        await deliver(entry.messages ?? (entry.text ? [entry.text] : []));
+        const messages = entry.messages ?? (entry.text ? [entry.text] : []);
+        const legacyDraftIndex = messages.findIndex((part) => part.includes(t('telegram.sections.draft')));
+        if (legacyDraftIndex !== -1) {
+          messages.splice(legacyDraftIndex, messages.length, messages[legacyDraftIndex].split(t('telegram.sections.draft'))[0].trim());
+        }
+        if (entry.job && !entry.proposalId) entry.proposalId = await store.saveProposalRequest(entry.job, entry);
+        await deliver(messages.filter(Boolean), entry);
         summary.retried += 1;
       } catch (error) {
         stillPending.push(entry);
@@ -198,7 +210,7 @@ export function createCycleRunner({
     return { plan };
   }
 
-  async function runOnce() {
+  async function runOnce({ beforeAdditionalPage = null } = {}) {
     const startedAt = now();
     const { plan } = await planUrlsForPass();
     if (plan.urls.length === 0) {
@@ -239,6 +251,8 @@ export function createCycleRunner({
 
     await flushPending(summary);
 
+    let requestedPage = false;
+    let interrupted = false;
     for (const entry of plan.urls) {
       let sourceReliable = true;
       let urlCards = 0;
@@ -250,6 +264,12 @@ export function createCycleRunner({
       for (let pageNumber = 1; pageNumber <= HARD_PAGE_LIMIT; pageNumber += 1) {
         const url = pageUrlOf(entry, pageNumber);
         if (pageNumber > 1 && pageNumber > maxPagesFor(currentPageInfo)) break;
+        if (requestedPage && beforeAdditionalPage && !(await beforeAdditionalPage())) {
+          sourceReliable = false;
+          interrupted = true;
+          break;
+        }
+        requestedPage = true;
         pagesRequested += 1;
         let page;
         try {
@@ -380,7 +400,7 @@ export function createCycleRunner({
               continue;
             }
 
-            const analysis = await analyzeAndDraft(job, recipient.profile, {
+            const analysis = await analyzeReport(job, recipient.profile, {
               modelAdapter,
               config,
               texts: textsObject
@@ -389,8 +409,12 @@ export function createCycleRunner({
 
             if (!notifier) continue;
 
+            let proposalId = null;
             try {
-              await deliver(messages, { chatId: recipient.chatId });
+              if (recipient.userId && recipient.chatId) {
+                proposalId = await store.saveProposalRequest(job, recipient);
+              }
+              await deliver(messages, { chatId: recipient.chatId, proposalId });
               delivered = true;
               summary.sent += 1;
               await store.appendMessageLog({
@@ -403,7 +427,7 @@ export function createCycleRunner({
                 notified: true,
                 parts: messages.length,
                 messageLength: messages.join('').length,
-                draftIncluded: true
+                draftIncluded: false
               });
             } catch (error) {
               // Не записываем задание как обработанное: уведомление не должно потеряться.
@@ -416,6 +440,8 @@ export function createCycleRunner({
                 title: job.title,
                 verdict: analysis.verdict,
                 messages,
+                proposalId,
+                ...(proposalId === null && recipient.userId && recipient.chatId ? { job } : {}),
                 failedAt: now().toISOString(),
                 reason: error.message
               });
@@ -452,6 +478,7 @@ export function createCycleRunner({
         }
       }
 
+      if (interrupted) break;
       if (sourceReliable && urlCards > 0) {
         reliableSourceUrls.add(entry.url);
       }

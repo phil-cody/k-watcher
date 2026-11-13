@@ -52,8 +52,9 @@ const BLOCKING_RISKS = new Set([RISK.EXCLUDED_WORK, RISK.BACKEND_REQUESTED]);
 
 const URGENT_PATTERN = /(срочно|вчера|как можно быстрее|asap|сегодня вечером|в течение часа)/i;
 const LAYOUT_PATTERN = /(figma|psd|макет|mockup)/i;
-const CMS_PATTERN = /(cms|wordpress|вордпресс|bitrix|битрикс|tilda|тильда|opencart|modx|1c[- ]?bitrix)/i;
-const BACKEND_PATTERN = /(backend|бэкенд|серверн|api|вебхук|webhook|база данных|database|postgres|mysql|node\.?js сервер)/i;
+const BACKEND_TERMS = ['backend', 'бэкенд', 'api', 'вебхук', 'webhook', 'база данных', 'database', 'postgres', 'mysql', 'node.js сервер', 'серверная логика'];
+const CMS_TERMS = ['cms', 'wordpress', 'вордпресс', 'bitrix', 'битрикс', 'tilda', 'тильда', 'opencart', 'modx'];
+const DESIGN_WORK_PATTERN = /(figma|psd|макет|mockup|в[её]рстк|сверста|лендинг|дизайн\s+(сайта|интерфейс))/i;
 const UNDEFINED_PATTERN = /(доработ|правк|настро|адаптац|исправ)/i;
 
 function escapeRegExp(value) {
@@ -86,47 +87,32 @@ export function quoteFragment(text, phrase, maxLength = 120) {
   return (start > 0 ? '…' : '') + fragment + (end < String(text).length ? '…' : '');
 }
 
-const NEGATION_WORD = /(^|[\s(,;:])(не|без|нет|no)\s/i;
-const NEGATION_AT_END = /(^|[\s(,;:])(не|без|нет|no)\s*[.!?…]?\s*$/i;
+const NEGATION_BEFORE = /(?:^|[\s(])(?:без|нет|no)\s+(?:[\p{L}\d.#-]+\s+(?:и|или|or|and)\s+)*$/iu;
+const NEGATION_AFTER = /^\s*[—–-]?\s*не\s+(?:нуж(?:ен|на|но|ны)|требу\p{L}*|предусмотр\p{L}*|использу\p{L}*|вход\p{L}*)/iu;
 
-/**
- * Упоминание с отрицанием («Backend не требуется», «без интеграций», «no API»)
- * не означает, что работа запрошена. Отрицание ищется и перед упоминанием, и
- * сразу после него. Такие упоминания не считаются признаком и попадают в
- * пояснения, чтобы пользователь видел, что бот их учёл.
- */
-export function findNegatedMentions(text, phrases = []) {
-  const source = String(text ?? '');
-  const negated = [];
-  for (const phrase of phrases) {
-    const needle = String(phrase ?? '').trim();
-    if (!needle) continue;
-    const pattern = new RegExp(escapeRegExp(needle), 'gi');
-    let match;
-    let found = false;
-    while ((match = pattern.exec(source)) !== null) {
-      const before = source.slice(Math.max(0, match.index - 40), match.index);
-      const after = source.slice(match.index + match[0].length, match.index + match[0].length + 40);
-      if (NEGATION_WORD.test(before) || NEGATION_WORD.test(after) || NEGATION_AT_END.test(after)) {
-        negated.push({ phrase: needle, quote: quoteFragment(source, needle) });
-        found = true;
-      }
-      if (match.index === pattern.lastIndex) pattern.lastIndex += 1;
-      if (found) break;
-    }
-  }
-  return negated;
+function phraseMentions(text, phrase) {
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase)}(?![\\p{L}\\p{N}])`, 'giu');
+  return [...text.matchAll(pattern)].map((match) => {
+    const before = text.slice(Math.max(0, match.index - 80), match.index);
+    const after = text.slice(match.index + match[0].length);
+    return NEGATION_BEFORE.test(before) || NEGATION_AFTER.test(after);
+  });
 }
 
-function withoutNegated(matches, negated) {
-  const negatedPhrases = new Set(negated.map((entry) => entry.phrase.toLowerCase()));
-  return matches.filter((entry) => !negatedPhrases.has(entry.phrase.toLowerCase()));
+export function findNegatedMentions(text, phrases = []) {
+  const source = String(text ?? '');
+  return [...new Set(phrases)].filter((phrase) => phrase && phraseMentions(source, phrase).includes(true))
+    .map((phrase) => ({ phrase, quote: quoteFragment(source, phrase) }));
+}
+
+function hasRequestedMention(text, phrases) {
+  return phrases.some((phrase) => phraseMentions(text, phrase).includes(false));
 }
 
 function collectMatches(text, list, limit = 6) {
   const out = [];
   for (const phrase of list ?? []) {
-    if (containsPhrase(text, phrase)) out.push({ phrase, quote: quoteFragment(text, phrase) });
+    if (phrase && hasRequestedMention(text, [phrase])) out.push({ phrase, quote: quoteFragment(text, phrase) });
     if (out.length >= limit) break;
   }
   return out;
@@ -168,6 +154,7 @@ export function assessBudget(job, profile, { minimumBudgetOverride = null, texts
     budgetMin: budget?.min ?? null,
     budgetMax: budget?.max ?? null,
     currency: budget?.currency ?? null,
+    meetsMinimum: false,
     belowMinimum: false,
     undervalued: false,
     reasons: [],
@@ -178,7 +165,7 @@ export function assessBudget(job, profile, { minimumBudgetOverride = null, texts
     result.unknown.push(t('analysis.budgetNotes.absent'));
     return result;
   }
-  if (budget.currency && budget.currency !== 'RUB') {
+  if (budget.currency !== 'RUB') {
     result.unknown.push(t('analysis.budgetNotes.foreignCurrency', { currency: budget.currency }));
     return result;
   }
@@ -186,21 +173,11 @@ export function assessBudget(job, profile, { minimumBudgetOverride = null, texts
     result.unknown.push(t('analysis.budgetNotes.noMinimum'));
     return result;
   }
+  result.meetsMinimum = typeof budget.min === 'number' && budget.min >= minimum;
   if (typeof budget.max === 'number' && budget.max < minimum) {
     result.belowMinimum = true;
     result.undervalued = true;
     result.reasons.push(t('analysis.budgetNotes.belowMaximum', { max: budget.max, minimum }));
-  } else if (typeof budget.min === 'number' && budget.min < minimum) {
-    result.reasons.push(t('analysis.budgetNotes.belowMinimum', { min: budget.min, minimum }));
-    if (!budget.isRange) {
-      result.belowMinimum = true;
-      result.undervalued = true;
-    }
-  }
-  if (cheapestService !== null && typeof budget.max === 'number' && budget.max < cheapestService) {
-    result.undervalued = true;
-    const serviceName = (profile.services ?? []).find((s) => s.starting_price_rub === cheapestService)?.name ?? 'услуга';
-    result.reasons.push(t('analysis.budgetNotes.belowService', { price: cheapestService, service: serviceName }));
   }
   if (budget.isFrom) {
     result.unknown.push(t('analysis.budgetNotes.fromPrice'));
@@ -212,23 +189,23 @@ export function assessBudget(job, profile, { minimumBudgetOverride = null, texts
 export function analyzeJob(job, profile, options = {}) {
   const texts = textsOf(options.texts);
   const t = (path, params) => texts.t(path, params);
-  const text = [job.title, job.description, job.declaredCategory].filter(Boolean).join(' \n ');
+  const text = [job.title, job.description].filter(Boolean).join('\n');
   const profileAssessment = assessProfile(profile);
 
   const positiveSkills = collectMatches(text, profile?.matching_preferences?.positive_keywords ?? []);
-  const negativeSkillsAll = collectMatches(text, profile?.matching_preferences?.negative_keywords ?? []);
+  const negativeSkills = collectMatches(text, profile?.matching_preferences?.negative_keywords ?? []);
   const excludedWork = collectMatches(text, profile?.excluded_work ?? [], 4);
 
   // Отрицания: «Backend не требуется» — это не запрос backend.
   const negatedMentions = findNegatedMentions(text, [
     ...(profile?.matching_preferences?.negative_keywords ?? []),
-    'backend',
-    'api',
-    'cms'
+    ...(profile?.excluded_work ?? []),
+    ...BACKEND_TERMS,
+    ...CMS_TERMS
   ]);
-  const negativeSkills = withoutNegated(negativeSkillsAll, negatedMentions);
-  const backendNegated = negatedMentions.some((entry) => /backend|api/i.test(entry.phrase));
-  const cmsNegated = negatedMentions.some((entry) => /cms/i.test(entry.phrase));
+  const backendMentioned = hasRequestedMention(text, BACKEND_TERMS);
+  const backendExcluded = [...(profile?.excluded_work ?? []), ...(profile?.matching_preferences?.negative_keywords ?? [])]
+    .some((phrase) => BACKEND_TERMS.some((term) => containsPhrase(phrase, term)));
 
   const risks = [];
   const pushRisk = (code, message, evidence = null) => risks.push({ code, message, evidence });
@@ -260,14 +237,14 @@ export function analyzeJob(job, profile, options = {}) {
   if (URGENT_PATTERN.test(text)) {
     pushRisk(RISK.URGENT, t('analysis.riskMessages.urgent'), quoteFragment(text, 'срочно') ?? null);
   }
-  if (BACKEND_PATTERN.test(text) && !backendNegated) {
+  if (backendMentioned && backendExcluded) {
     pushRisk(
       RISK.BACKEND_REQUESTED,
       t('analysis.riskMessages.backend_requested'),
       quoteFragment(text, 'api') ?? quoteFragment(text, 'backend') ?? null
     );
   }
-  if (CMS_PATTERN.test(text) && !cmsNegated) {
+  if (hasRequestedMention(text, CMS_TERMS)) {
     // Само упоминание CMS не блокирует: важно, кто отвечает за интеграцию.
     pushRisk(RISK.CMS_MENTIONED, t('analysis.riskMessages.cms_mentioned'), quoteFragment(text, 'cms') ?? null);
   }
@@ -278,7 +255,7 @@ export function analyzeJob(job, profile, options = {}) {
       mention.quote
     );
   }
-  if (!LAYOUT_PATTERN.test(text)) {
+  if (DESIGN_WORK_PATTERN.test(text) && !LAYOUT_PATTERN.test(text)) {
     pushRisk(RISK.NO_LAYOUT, t('analysis.riskMessages.no_layout'));
   }
   if (UNDEFINED_PATTERN.test(text) && (!job.description || job.description.length < 200)) {
@@ -286,9 +263,6 @@ export function analyzeJob(job, profile, options = {}) {
   }
   if (job.dedupKind === 'composite-fallback') {
     pushRisk(RISK.COMPOSITE_KEY, t('analysis.riskMessages.dedup_composite_key'));
-  }
-  if (!job.category) {
-    pushRisk(RISK.OUT_OF_CATEGORIES, t('analysis.riskMessages.out_of_target_categories'));
   }
   if (job.missingFields?.length > 0) {
     pushRisk(RISK.MISSING_FIELDS, t('analysis.riskMessages.missing_fields', { fields: job.missingFields.join(', ') }), null);
@@ -335,9 +309,9 @@ export function analyzeJob(job, profile, options = {}) {
     );
   }
   if (job.category) {
-    positiveReasons.push(`Задание попадает в выбранную категорию «${job.category.label}» (${job.category.matchedBy}).`);
+    positiveReasons.push(`Категория задания — «${job.category.label}».`);
   }
-  if (job.budget && budgetAssessment.minimum !== null && !budgetAssessment.undervalued) {
+  if (budgetAssessment.meetsMinimum) {
     positiveReasons.push(`Бюджет не ниже минимальной цены профиля (${budgetAssessment.minimum} ₽).`);
   }
 
@@ -346,7 +320,10 @@ export function analyzeJob(job, profile, options = {}) {
   if (blockingRisks.length > 0) {
     verdict = VERDICT.UNFIT;
   } else if (positiveSkills.length > 0 && job.category) {
-    verdict = risks.length > 2 ? VERDICT.PARTIAL : VERDICT.FITS;
+    const scopeUnclear = !job.description || risks.some((risk) => [
+      RISK.VAGUE_SCOPE, RISK.NO_LAYOUT, RISK.CMS_MENTIONED
+    ].includes(risk.code));
+    verdict = scopeUnclear ? VERDICT.PARTIAL : VERDICT.FITS;
   } else if (positiveSkills.length > 0 || job.category) {
     verdict = VERDICT.PARTIAL;
   } else if (!job.title) {
@@ -432,10 +409,8 @@ function buildSummary(job, verdict, positiveSkills, risks, texts) {
 export function buildQuestions(job, text, profile, textsInput = null) {
   const t = (path) => textsOf(textsInput).t(path);
   const questions = [];
-  if (!LAYOUT_PATTERN.test(text)) {
-    questions.push(t('analysis.questions.noLayout'));
-  } else {
-    questions.push(t('analysis.questions.layout'));
+  if (DESIGN_WORK_PATTERN.test(text)) {
+    questions.push(t(LAYOUT_PATTERN.test(text) ? 'analysis.questions.layout' : 'analysis.questions.noLayout'));
   }
   // Вопросы определяются ТЕКСТОМ задания, а не id категории из конфига: так они
   // остаются осмысленными для любой выбранной ниши.
@@ -445,10 +420,10 @@ export function buildQuestions(job, text, profile, textsInput = null) {
   if (UNDEFINED_PATTERN.test(text)) {
     questions.push(t('analysis.questions.edits'));
   }
-  if (CMS_PATTERN.test(text)) {
+  if (hasRequestedMention(text, CMS_TERMS)) {
     questions.push(t('analysis.questions.cmsOwner'));
   }
-  if (BACKEND_PATTERN.test(text)) {
+  if (hasRequestedMention(text, BACKEND_TERMS)) {
     questions.push(t('analysis.questions.backendScope'));
   }
   if (!job.budget) {

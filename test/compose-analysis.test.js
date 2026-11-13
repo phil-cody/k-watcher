@@ -11,7 +11,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import { createTexts } from '../src/texts/texts.js';
-import { analyzeAndDraft } from '../src/analysis/compose-analysis.js';
+import { analyzeReport } from '../src/analysis/compose-analysis.js';
 import { createModelAdapter } from '../src/analysis/model-adapter.js';
 import { makeFixtureJob, makeFixtureProfile } from './helpers/text-fixtures.js';
 
@@ -37,9 +37,9 @@ function fakeModelAdapter(overrides = {}) {
   };
 }
 
-test('модель дополняет вердикт, вопросы, условия и черновик', async () => {
+test('модель дополняет вердикт, вопросы, условия без черновика', async () => {
   const job = makeFixtureJob();
-  const result = await analyzeAndDraft(job, profile, {
+  const result = await analyzeReport(job, profile, {
     modelAdapter: fakeModelAdapter({
       verdict: 'возможно',
       summary: 'Суммари модели',
@@ -53,20 +53,20 @@ test('модель дополняет вердикт, вопросы, услов
   assert.equal(result.verdict, 'возможно');
   assert.deepEqual(result.questions, ['Вопрос модели 1']);
   assert.deepEqual(result.conditions, ['Условие модели 1']);
-  assert.equal(result.draft.text, 'Черновик модели');
+  assert.equal(result.draft, null);
   assert.equal(result.modelUsed, true);
 });
 
 test('для «не подходит» черновик не готовится', async () => {
   const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-  const result = await analyzeAndDraft(job, profile, { modelAdapter: null, config: { rootDir }, texts });
+  const result = await analyzeReport(job, profile, { modelAdapter: null, config: { rootDir }, texts });
   assert.equal(result.verdict, 'не подходит');
   assert.equal(result.draft, null);
 });
 
 test('модель не поднимает «не подходит» до «подходит» при блокирующем риске', async () => {
   const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-  const result = await analyzeAndDraft(job, profile, {
+  const result = await analyzeReport(job, profile, {
     modelAdapter: fakeModelAdapter({ verdict: 'подходит', draft: 'Не должен попасть в результат' }),
     config: { rootDir },
     texts
@@ -92,7 +92,7 @@ test('реальный адаптер не вызывает модель для 
       timezone: 'Europe/Moscow'
     });
     const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-    const result = await analyzeAndDraft(job, profile, { modelAdapter: adapter, config: { rootDir }, texts });
+    const result = await analyzeReport(job, profile, { modelAdapter: adapter, config: { rootDir }, texts });
     assert.equal(result.verdict, 'не подходит');
     assert.equal(result.draft, null);
     assert.equal(fetchCalls, 0, 'модель не вызывается для «не подходит»');

@@ -200,7 +200,7 @@ async function makeRunner({ dir, recipients, profiles, html }) {
     notifier: {
       chatId: null,
       sendMessage: async (text, options = {}) => {
-        sent.push({ text, chatId: options.chatId ?? null });
+        sent.push({ text, ...options, chatId: options.chatId ?? null });
       }
     },
     config: {
@@ -232,7 +232,7 @@ test('каждому пользователю задание уходит со �
     });
 
     const html = await readFile(resolve(rootDir, 'test', 'fixtures', 'listing-embedded-json.html'), 'utf8');
-    const { runner, sent } = await makeRunner({
+    const { runner, sent, store } = await makeRunner({
       dir,
       profiles,
       html,
@@ -251,9 +251,17 @@ test('каждому пользователю задание уходит со �
     const toSecond = sent.filter((item) => item.chatId === 222);
     assert.equal(toFirst.length, 4);
     assert.equal(toSecond.length, 4);
-    // Цифры в черновиках различаются: у второго ставка выше.
-    const firstPrices = toFirst.map((item) => /Стоимость: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
-    const secondPrices = toSecond.map((item) => /Стоимость: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
+    for (const item of sent) {
+      const button = item.replyMarkup.inline_keyboard[0][0];
+      assert.equal(button.text, 'Составить письмо отклика');
+      const request = await store.readProposalRequest(button.callback_data.slice('proposal:'.length));
+      assert.equal(request.chatId, item.chatId);
+      assert.equal(request.userId, item.chatId);
+      assert.ok(request.job.title);
+    }
+    // Цифры в отчётах различаются: у второго ставка выше.
+    const firstPrices = toFirst.map((item) => /Оценка по ставке: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
+    const secondPrices = toSecond.map((item) => /Оценка по ставке: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
     assert.ok(firstPrices.length > 0 && secondPrices.length > 0, 'в сообщениях должна быть цена');
     const toNumber = (value) => Number(String(value).replace(/\s/g, ''));
     assert.ok(

@@ -12,6 +12,7 @@
  *    при повторяющихся сетевых/структурных ошибках — безопасная приостановка.
  */
 
+import { setTimeout as delay } from 'node:timers/promises';
 import { chooseIntervalMs, formatInZone, isWithinWindow, nextWindowStart, planNextRequestWithHistory } from '../util/time.js';
 import { STOP_REASONS, SourceError } from '../source/kwork-html-source.js';
 import { createTexts } from '../texts/texts.js';
@@ -43,7 +44,7 @@ export class PollingScheduler {
     onCycle,
     logger = null,
     now = () => new Date(),
-    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    sleep = (ms, signal) => delay(ms, undefined, { signal }),
     random = Math.random,
     onStateChange = null,
     onStop = null,
@@ -82,6 +83,7 @@ export class PollingScheduler {
     this.lastStopDiagnostics = null;
     this.lastOutcome = null;
     this.running = false;
+    this.waitController = null;
   }
 
   get state() {
@@ -153,10 +155,25 @@ export class PollingScheduler {
     if (typeof this.onStateChange === 'function') await this.onStateChange(this.state);
   }
 
+  async wait(ms) {
+    const controller = new AbortController();
+    this.waitController = controller;
+    try {
+      await this.sleep(ms, controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted || error.name !== 'AbortError') throw error;
+    } finally {
+      this.waitController = null;
+    }
+    return !controller.signal.aborted;
+  }
+
   /** Пауза по команде пользователя. */
   pause(reason = this.t('scheduler.pausedUserReason')) {
     this.pausedByUser = true;
-    this.status = SCHEDULER_STATE.PAUSED;
+    this.nextRequestAt = null;
+    this.waitController?.abort();
+    if (this.status !== SCHEDULER_STATE.STOPPED) this.status = SCHEDULER_STATE.PAUSED;
     this.stopMessage = this.t('scheduler.pausedByUser', { reason });
     this.logger?.info(this.t('logs.schedulerPaused'), { reason });
     return this.state;
@@ -164,9 +181,12 @@ export class PollingScheduler {
 
   /** Возобновление после паузы. */
   resume() {
+    if (this.pausedByUser) this.waitController?.abort();
     this.pausedByUser = false;
     this.stopReason = null;
     this.stopMessage = null;
+    this.lastStopDiagnostics = null;
+    this.lastError = null;
     this.consecutiveNetworkErrors = 0;
     this.consecutiveStructureErrors = 0;
     this.status = SCHEDULER_STATE.IDLE;
@@ -209,7 +229,7 @@ export class PollingScheduler {
     await this.trackWindowBoundary({ stats: this.lastOutcome ?? null });
 
     if (this.pausedByUser) {
-      return { action: 'paused', reason: this.t('scheduler.pausedUserShort') };
+      return { action: 'paused', userPaused: true, reason: this.t('scheduler.pausedUserShort') };
     }
 
     const decision = planNextRequestWithHistory({
@@ -259,7 +279,7 @@ export class PollingScheduler {
     });
     this.nextRequestAt = decision.plannedAt ?? null;
     await this.notifyStateChange();
-    await this.sleep(decision.waitMs);
+    if (this.pausedByUser || !(await this.wait(decision.waitMs))) return { action: 'interrupted' };
 
     // Повторная проверка окна после сна: пауза могла пересечь границу закрытия.
     // trackWindowBoundary не только проверяет, но и отправляет «окно закрылось»
@@ -282,34 +302,60 @@ export class PollingScheduler {
     return await this.runRequest(decision);
   }
 
-  /** Ровно один запрос и обработка его результата. */
+  /** Один проход опроса с проверкой расписания перед каждой следующей страницей. */
   async runRequest(decision) {
+    if (this.pausedByUser) return { action: 'interrupted' };
     const requestedAt = this.now();
+    this.lastRequestAt = requestedAt;
+    this.lastRequestInProcess = requestedAt;
     try {
-      const outcome = await this.onCycle({ requestedAt });
+      this.nextRequestAt = null;
+      await this.notifyStateChange();
+      if (this.pausedByUser) return { action: 'interrupted' };
+      const outcome = await this.onCycle({
+        requestedAt,
+        beforeAdditionalPage: async () => {
+          if (!this.running || this.pausedByUser) return false;
+          const next = planNextRequestWithHistory({
+            now: this.now(),
+            schedule: this.schedule,
+            hasPriorRequest: true,
+            lastRequestAt: this.lastRequestAt,
+            chooseInterval: () => chooseIntervalMs(this.schedule.minIntervalSeconds, this.schedule.maxIntervalSeconds, this.random),
+            texts: this.texts
+          });
+          if (next.action !== 'wait') return false;
+          this.nextRequestAt = next.plannedAt;
+          await this.notifyStateChange();
+          if (!this.running || this.pausedByUser || !(await this.wait(next.waitMs))) return false;
+          if (this.pausedByUser || !isWithinWindow(this.now(), this.schedule)) return false;
+          this.lastRequestAt = this.now();
+          this.nextRequestAt = null;
+          await this.notifyStateChange();
+          return this.running && !this.pausedByUser && isWithinWindow(this.now(), this.schedule);
+        }
+      });
       this.requestCount += 1;
-      this.lastRequestAt = requestedAt;
-      this.lastRequestInProcess = requestedAt;
+      this.lastRequestInProcess = this.lastRequestAt;
       this.consecutiveNetworkErrors = 0;
       this.consecutiveStructureErrors = outcome?.structureOk === false ? this.consecutiveStructureErrors + 1 : 0;
       this.lastOutcome = outcome ?? null;
       this.lastError = null;
-      this.status = SCHEDULER_STATE.RUNNING;
+      this.status = this.pausedByUser ? SCHEDULER_STATE.PAUSED : SCHEDULER_STATE.RUNNING;
       this.stopReason = null;
-      this.stopMessage = null;
+      this.nextRequestAt = null;
+      if (!this.pausedByUser) this.stopMessage = null;
 
       if (this.consecutiveStructureErrors >= (this.schedule.failurePolicy?.consecutiveStructureErrorLimit ?? 3)) {
         const message = this.t('scheduler.structureChangedStop', { count: this.consecutiveStructureErrors });
-        this.stopReason = STOP_REASONS.STRUCTURE_CHANGED;
-        this.stopMessage = message;
-        this.status = SCHEDULER_STATE.PAUSED;
+        await this.stop(STOP_REASONS.STRUCTURE_CHANGED, message);
+        return { action: 'stopped', reason: STOP_REASONS.STRUCTURE_CHANGED, message };
       }
       await this.notifyStateChange();
       return { action: 'requested', outcome, intervalMs: decision.intervalMs };
     } catch (error) {
       this.requestCount += 1;
-      this.lastRequestAt = requestedAt;
-      this.lastRequestInProcess = requestedAt;
+      this.lastRequestInProcess = this.lastRequestAt;
       this.lastError = { name: error.name, message: error.message, stopReason: error.stopReason ?? null };
 
       const stopReason = error instanceof SourceError ? error.stopReason : null;
@@ -328,7 +374,7 @@ export class PollingScheduler {
           );
           return { action: 'stopped', reason: STOP_REASONS.NETWORK_ERRORS, message: error.message };
         }
-        this.status = SCHEDULER_STATE.RUNNING;
+        this.status = this.pausedByUser ? SCHEDULER_STATE.PAUSED : SCHEDULER_STATE.RUNNING;
         await this.notifyStateChange();
         return { action: 'error', reason: 'retryable', message: error.message, consecutiveNetworkErrors: this.consecutiveNetworkErrors };
       }
@@ -341,29 +387,29 @@ export class PollingScheduler {
   /** Основной цикл. Проверка окна и пауза выполняются на каждом шаге заново. */
   async run() {
     this.running = true;
-    this.status = SCHEDULER_STATE.RUNNING;
     try {
       while (this.running) {
         const result = await this.tick();
-        if (result.action === 'stopped') return result;
-        if (result.action === 'paused') {
+        if (!this.running) break;
+        if (result.action === 'stopped' && this.status === SCHEDULER_STATE.STOPPED) return result;
+        if (this.pausedByUser || result.userPaused) {
           if (this.pausedByUser) {
-            // Пауза по команде пользователя: цикл НЕ завершается, иначе /resume не сможет
-            // его возобновить без перезапуска. Ждём и перепроверяем флаг.
             this.status = SCHEDULER_STATE.PAUSED;
-            await this.sleep(PAUSE_POLL_MS);
-            continue;
+            await this.wait(PAUSE_POLL_MS);
           }
+          continue;
+        }
+        if (result.action === 'paused') {
           // Ожидание открытия окна: пауза ровно до начала окна, затем продолжаем.
           const waitMs = result.nextWindowStart ? result.nextWindowStart.getTime() - this.now().getTime() : 60000;
-          if (waitMs > 0) await this.sleep(waitMs);
+          if (waitMs > 0 && !(await this.wait(waitMs))) continue;
           this.stopReason = null;
           this.stopMessage = null;
           this.status = SCHEDULER_STATE.IDLE;
           continue;
         }
         if (result.action === 'nextWindow') {
-          if (result.waitMs > 0) await this.sleep(result.waitMs);
+          if (result.waitMs > 0 && !(await this.wait(result.waitMs))) continue;
           this.status = SCHEDULER_STATE.IDLE;
           continue;
         }
@@ -376,6 +422,7 @@ export class PollingScheduler {
 
   stopLoop() {
     this.running = false;
+    this.waitController?.abort();
   }
 
   /** Человекочитаемое состояние для Telegram и логов. */

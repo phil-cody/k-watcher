@@ -162,11 +162,16 @@ export function buildJobSections(job, analysis, { texts: textsInput = null } = {
   if (!rejected) {
     const price = [t('telegram.sections.pricing')];
     price.push(label(t('telegram.labels.price'), escapeHtml(analysis.pricing.text)));
-    price.push(label(t('telegram.labels.deadline'), escapeHtml(analysis.estimate.text)));
+    if (analysis.rate?.known && !analysis.rate.minimumOnly) {
+      const { min, max } = analysis.rate.price;
+      price.push(t('telegram.labels.rateEstimate', { min, max }));
+    } else {
+      price.push(t('telegram.labels.scopeUnknown'));
+    }
     for (const warning of analysis.pricing.warnings) {
       price.push(label(t('telegram.labels.priceSuspicious'), escapeHtml(warning)));
     }
-    if (!analysis.pricing.known || !analysis.estimate.known) {
+    if (!analysis.pricing.known) {
       price.push(`• ${t('telegram.labels.estimateIncomplete')}`);
     }
     sections.push(price.join('\n'));

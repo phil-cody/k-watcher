@@ -216,6 +216,19 @@ const WITH_PLACEHOLDERS = [
   { path: 'analysis.sources.factsCard' },
   { path: 'analysis.sources.inferencesHeuristic' },
   { path: 'analysis.sources.inferencesWithModel', placeholders: ['provider'] },
+  ...paths([
+    'telegram.proposal.button',
+    'telegram.proposal.accepted',
+    'telegram.proposal.pending',
+    'telegram.proposal.unavailable',
+    'telegram.proposal.notConfigured',
+    'telegram.proposal.failed',
+    'telegram.proposal.header',
+    'telegram.labels.scopeUnknown',
+    'model.logPrecondition',
+    'commands.resumeDisabled'
+  ]),
+  { path: 'telegram.labels.rateEstimate', placeholders: ['min', 'max'] },
   { path: 'model.systemPrompt' },
   { path: 'model.logUnavailable' },
   { path: 'model.httpError', placeholders: ['status'] },
@@ -539,7 +552,8 @@ export const TEXT_CONTRACT = {
       'commands.start',
       'commands.onboarding.welcomeBody',
       'cli.help',
-      'model.prompt'
+      'model.prompt',
+      'model.proposalPrompt'
     ])
   ],
   /** Ключи-структуры: проверяются отдельно (наборы значений). */

@@ -604,6 +604,60 @@ journalctl -u kwork-bot | grep -i "не удалось отправить"
 
 Если в `pendingNotifications` есть записи — Telegram недоступен или chat id неверный.
 
+### Возобновление опроса
+
+В Telegram отправьте `/status`, чтобы увидеть состояние планировщика, последний запрос,
+причину остановки и время следующего запроса. `/pause` приостанавливает опрос всего бота.
+`/resume` снимает паузу или запускает цикл после остановки с ошибкой. Уже начатая
+страница может быть обработана до конца. Возобновление учитывает интервал и окно опроса.
+По умолчанию окно 05:00–20:00 МСК (09:00–00:00 во Вьетнаме).
+
+На VPS проверьте службу, рабочую папку и журнал:
+
+```bash
+systemctl show kwork-bot.service -p User -p WorkingDirectory -p ExecStart -p ActiveState -p UnitFileState
+sudo journalctl -u kwork-bot.service -n 80 --no-pager
+sudo journalctl -fu kwork-bot.service
+```
+
+`active` означает, что работает процесс. Опрос при этом может ждать открытия окна
+или быть остановлен, а Telegram продолжит принимать команды. Если служба `inactive`,
+запустите её через `sudo systemctl start kwork-bot.service`. Чтобы остановить службу
+и снять автозапуск, используйте `sudo systemctl disable --now kwork-bot.service`.
+Для возврата автозапуска используйте `sudo systemctl enable --now kwork-bot.service`.
+
+### Проверка модели на VPS
+
+В рабочей папке службы настройте `.env` для Google AI Studio:
+
+```ini
+MODEL_PROVIDER=openai-compatible
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
+LLM_MODEL=gemini-3.8-flash
+LLM_API_KEY=<ключ из Google AI Studio>
+```
+
+Выполните команду от пользователя службы. Она отправляет провайдеру один тестовый
+запрос и выводит диагностику без ключа и рабочих профилей.
+
+```bash
+cd /opt/kwork-watcher/app
+sudo -u "$(systemctl show kwork-bot.service -p User --value)" /usr/bin/node src/index.js model-check
+```
+
+| Результат | Что проверить |
+|---|---|
+| HTTP 400 | Установлена ли версия бота с поддержкой Gemini 3.8 Flash. По [инструкции Google](https://ai.google.dev/gemini-api/docs/latest-model) этот запрос отправляется без `temperature`. |
+| `precondition` | [Доступность Gemini API в регионе VPS](https://ai.google.dev/gemini-api/docs/available-regions) и условия доступа проекта. |
+| HTTP 401/403 | Ключ, проект Google AI Studio и ограничения ключа. |
+| HTTP 404 | `LLM_BASE_URL`, ID модели и её доступность для проекта. |
+| HTTP 429 | Квоту проекта в Google AI Studio. |
+| `finishReason: length` | Лимит `model.maxOutputTokens` в конфигурации. |
+
+После изменения `.env` выполните `sudo systemctl restart kwork-bot.service`.
+Проверьте `/status` и нажмите **«Составить письмо отклика»** под новым отчётом.
+Кнопка отправляет черновик в тот же чат. Старые отчёты сохраняют исходный вид.
+
 ### 13.3 `Conflict: terminated by other getUpdates request`
 
 Запущена вторая копия бота с тем же токеном (например, локальная машина или вторая служба).

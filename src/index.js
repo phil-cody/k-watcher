@@ -30,7 +30,7 @@ import {
   saveCategoryCatalogFile
 } from './storage/category-catalog.js';
 import { createModelAdapter } from './analysis/model-adapter.js';
-import { analyzeAndDraft } from './analysis/compose-analysis.js';
+import { analyzeReport, generateProposal } from './analysis/compose-analysis.js';
 import { KworkHtmlSource } from './source/kwork-html-source.js';
 import { PollingScheduler } from './scheduler/scheduler.js';
 import { createCycleRunner } from './scheduler/cycle.js';
@@ -178,7 +178,7 @@ async function createScheduler({ config, cycleRunner, store, logger = null, noti
     lastRequestAt: savedLastRequestAt,
     windowOpen: savedState?.scheduler?.windowOpen ?? null,
     onWindowChange: buildWindowNotifier({ config, store, logger, texts: textsObject, telegramClient, daily, notifier }),
-    onCycle: () => cycleRunner.runOnce(),
+    onCycle: (options) => cycleRunner.runOnce(options),
     onStop: async ({ reason, message, diagnostics }) => {
       await store.writeState({ lastStop: { reason, message, diagnostics, at: new Date().toISOString() } });
       if (!notifier) return;
@@ -304,7 +304,7 @@ async function loadFixtures(dir) {
 }
 
 async function dryRun({ rootDir, logger, fixturesDir = 'test/fixtures', useFixtures = true }) {
-  const { config, profile, store, parser, modelAdapter, categoryCatalog, texts } = await bootstrap({ rootDir, logger });
+  const { config, profile, store, parser, categoryCatalog, texts } = await bootstrap({ rootDir, logger });
   const results = [];
   let sent = 0;
   let skipped = 0;
@@ -333,7 +333,7 @@ async function dryRun({ rootDir, logger, fixturesDir = 'test/fixtures', useFixtu
         continue;
       }
       const duplicate = store.isProcessed(job);
-      const analysis = await analyzeAndDraft(job, profile, { modelAdapter, config, texts });
+      const analysis = await analyzeReport(job, profile, { config, texts });
       const message = renderJobMessage(job, analysis, { texts });
       results.push({
         fixture: fixture.name,
@@ -447,6 +447,28 @@ async function main() {
         })}\n`
       );
       return validation.ok && pre.ok ? 0 : 2;
+    }
+    case 'model-check': {
+      const { config } = loadConfig({ rootDir });
+      const validation = validateModelSecrets(config.model, config.secrets);
+      if (!reportValidation(logger, validation) || config.model.provider === 'heuristic') {
+        logger.error('Для проверки укажите внешний провайдер модели в .env.');
+        return 2;
+      }
+      const modelAdapter = createModelAdapter({
+        model: config.model,
+        secrets: config.secrets,
+        logger,
+        usageTracker: { check: () => ({ allowed: true }), record: async () => {} }
+      });
+      const draft = await generateProposal(
+        { title: 'Тестовый запрос', description: 'Нужна вычитка короткого текста.' },
+        { headline: 'Редактор', skills: ['Вычитка'] },
+        { modelAdapter }
+      );
+      if (!draft) return 2;
+      logger.info('Модель вернула черновик для тестового задания.', { model: modelAdapter.label });
+      return 0;
     }
     case 'plan': {
       const { config } = loadConfig({ rootDir });
@@ -707,6 +729,7 @@ async function main() {
         scheduler,
         client,
         logger,
+        modelAdapter,
         modelInfo: modelAdapter.label ?? modelAdapter.provider,
         modelUsage: typeof modelAdapter.usage === 'object' ? modelAdapter.usage : null,
         telegramState,

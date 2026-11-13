@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createTexts, format, deepMerge, pick, loadTextsJson } from '../src/texts/texts.js';
 import { TEXT_CONTRACT, findPlaceholders, flattenKeys } from '../src/texts/contract.js';
 import { KworkListingParser } from '../src/parser/job-parser.js';
-import { analyzeAndDraft } from '../src/analysis/compose-analysis.js';
+import { analyzeReport } from '../src/analysis/compose-analysis.js';
 import { renderJobMessages, renderJobMessage } from '../src/telegram/format.js';
 import { describePlan, buildStatusMessage, buildProfileMessage, dispatchCommand } from '../src/bot/kwork-watcher-bot.js';
 import { buildDashboardHtml } from '../src/dashboard/server.js';
@@ -72,7 +72,7 @@ test('в config/texts.json нет ключей, не упомянутых в к�
     'analysis.verdictLabels',
     'analysis.conclusions',
     'proposal.greetings',
-    'model.prompt',
+    ...TEXT_CONTRACT.lists.map((entry) => entry.path),
     'rates.components',
     'proposal.scopeItems',
     'proposal.exclusions',
@@ -146,7 +146,7 @@ test('deepMerge и pick работают предсказуемо', () => {
 test('в отрендеренных текстах не остаётся незаполненных плейсхолдеров', async () => {
   const profile = makeFixtureProfile();
   const job = makeFixtureJob();
-  const analysis = await analyzeAndDraft(job, profile, { config: {} });
+  const analysis = await analyzeReport(job, profile, { config: {} });
   const messages = renderJobMessages(job, analysis, { texts });
 
   const plan = describePlan(
@@ -249,7 +249,7 @@ test('формулировки метрик не подменяют смысл �
   // «Предложений к заданию» — это offersCount, «заказов у заказчика» — kworkCount.
   const job = makeFixtureJob({ extra: { status: 'active', offersCount: 7, kworkCount: 2, views: 10, maxDays: 5, timeLeft: '1 д.' } });
   const profile = makeFixtureProfile();
-  const analysis = await analyzeAndDraft(job, profile, { config: {} });
+  const analysis = await analyzeReport(job, profile, { config: {} });
   const message = renderJobMessage(job, analysis, { texts });
 
   assert.match(message, /предложений к заданию: 7/);

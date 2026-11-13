@@ -275,3 +275,57 @@ test('сообщение об ошибке CLI никогда не оставл�
   assert.match(broken, /проверка/);
   assert.equal(broken.includes('{message}'), false);
 });
+
+test('/resume запускает цикл после остановки без перезапуска Telegram', async () => {
+  let calls = 0;
+  const { config } = loadConfig({ rootDir, env: {}, readEnvFile: false });
+  const scheduler = new PollingScheduler({
+    schedule: config.schedule,
+    now: () => new Date('2026-10-07T07:00:00Z'),
+    sleep: async () => {},
+    onCycle: async () => {
+      calls += 1;
+      throw new Error('Проверка остановки');
+    }
+  });
+  const bot = new KworkWatcherBot({ config, scheduler });
+  await bot.runScheduler();
+  assert.equal(scheduler.state.status, 'stopped');
+  await bot.handleIncoming({ text: '/resume' });
+  await bot.schedulerTask;
+  assert.equal(calls, 2);
+});
+
+test('кнопка отклика вызывает модель только для получателя отчёта', async () => {
+  const { config } = loadConfig({ rootDir, env: {}, readEnvFile: false });
+  const replies = [];
+  const modes = [];
+  const bot = new KworkWatcherBot({
+    config,
+    profile: { headline: 'Редактор', skills: ['Вычитка'] },
+    store: { readProposalRequest: async () => ({ userId: 1, chatId: 1, job: { title: 'Вычитка' } }) },
+    client: {
+      allowedUserId: 1,
+      call: async () => {},
+      sendMessage: async (text, options) => replies.push({ text, ...options })
+    },
+    modelAdapter: {
+      available: true,
+      provider: 'openai-compatible',
+      enrich: async (_job, _analysis, _profile, { mode }) => {
+        modes.push(mode);
+        return { draft: 'Здравствуйте! Готов обсудить вычитку.' };
+      }
+    }
+  });
+  const callback = { callbackId: '1', callbackData: 'proposal:12345678-1234-1234-1234-123456789abc', fromId: 1, chatId: 1 };
+  await bot.handleIncoming({ ...callback, fromId: 2 });
+  await bot.handleIncoming({ ...callback, chatId: 2 });
+  assert.equal(modes.length, 0);
+  await bot.handleIncoming(callback);
+  await bot.proposalTasks.get(1);
+  assert.deepEqual(modes, ['proposal']);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].parseMode, null);
+  assert.match(replies[0].text, /Готов обсудить вычитку/);
+});

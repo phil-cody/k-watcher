@@ -358,7 +358,9 @@ test('enrich разбирает расширенный ответ: вердик�
     assert.equal(result.summary, 'Подходит частично');
     assert.deepEqual(result.questions, ['Где макет?', 'Какой срок?']);
     assert.deepEqual(result.conditions, ['Нужен доступ к макету', 'Тексты предоставит заказчик']);
-    assert.equal(result.draft, 'Готов взяться…');
+    assert.equal(result.draft, null);
+    const proposal = await adapter.enrich(job, analyzeJob(job, profile, { texts }), profile, { mode: 'proposal' });
+    assert.equal(proposal.draft, 'Готов взяться…');
     assert.deepEqual(result.notes, ['Риск: размытое ТЗ']);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -707,4 +709,32 @@ test('сетевые ошибки Telegram описываются с причи�
 
   const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
   assert.match(describeNetworkError(abort).reason, /таймаут/);
+});
+
+test('Gemini 3.8 Flash получает запрос без temperature', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'kwork-model-'));
+  try {
+    let request;
+    const adapter = createModelAdapter({
+      model: { provider: 'openai-compatible', temperature: 0.2 },
+      secrets: {
+        llmBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        llmApiKey: 'test-key',
+        llmModel: 'gemini-3.8-flash'
+      },
+      dataDir: dir,
+      fetchImpl: async (url, options) => {
+        request = { url, body: JSON.parse(options.body) };
+        return okFetch('{"draft":"Отклик"}')();
+      }
+    });
+    const job = makeFixtureJob();
+    const result = await adapter.enrich(job, analyzeJob(job, profile, { texts }), profile, { mode: 'proposal' });
+    assert.equal(result.draft, 'Отклик');
+    assert.match(request.url, /\/openai\/chat\/completions$/);
+    assert.equal(request.body.temperature, undefined);
+    assert.match(request.body.messages[1].content, /единственным полем draft/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

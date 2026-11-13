@@ -88,10 +88,9 @@ export function parseModelJson(content) {
 }
 
 /** Промпт: строгие требования к различию факта, вывода и неизвестного. */
-export function buildPrompt(job, analysis, profile, { texts = null } = {}) {
-  const t = (path, params) => modelTexts(texts).t(path, params);
+export function buildPrompt(job, analysis, profile, { texts = null, mode = 'report' } = {}) {
   return modelTexts(texts)
-    .lines('model.prompt', {
+    .lines(mode === 'proposal' ? 'model.proposalPrompt' : 'model.prompt', {
       job: JSON.stringify({
         title: job.title,
         description: job.description,
@@ -106,11 +105,13 @@ export function buildPrompt(job, analysis, profile, { texts = null } = {}) {
         questions: analysis.questions,
         assumptions: analysis.assumptions,
         pricing: analysis.pricing,
-        estimate: analysis.estimate
+        estimate: analysis.estimate,
+        rate: analysis.rate
       }),
       profile: JSON.stringify({
         headline: profile?.headline,
         skills: profile?.skills,
+        tone: profile?.proposal_preferences?.tone,
         excluded_work: profile?.excluded_work,
         pricing: profile?.pricing,
         availability: profile?.availability
@@ -127,6 +128,7 @@ export function buildPrompt(job, analysis, profile, { texts = null } = {}) {
 export function classifyProviderStatus(status, body = '') {
   const text = String(body ?? '').toLowerCase();
   if (status === 429 || /rate.?limit|quota|too many requests|resource_exhausted/.test(text)) return 'rate-limit';
+  if (/user location|unsupported (country|region)|free tier is not available|failed_precondition/.test(text)) return 'precondition';
   if (status === 401 || status === 403 || /invalid.?api.?key|unauthorized|permission/.test(text)) return 'auth';
   if (/model.*(not found|does not exist|no longer available|not supported|deprecated)|unknown model|no such model/.test(text)) return 'model-not-found';
   if (/context length|too many tokens|maximum context/.test(text)) return 'too-long';
@@ -170,6 +172,7 @@ export function createModelAdapter({
   const cooldownMs = Number(model.usage?.cooldownMs) > 0 ? Number(model.usage.cooldownMs) : 60000;
   let lastCallAt = 0;
   let cooldownUntil = 0;
+  let lastRequest = Promise.resolve();
 
   return {
     provider,
@@ -228,7 +231,13 @@ export function createModelAdapter({
      * Дополнение анализа. Для heuristic возвращает null (нечего дополнять).
      * Ошибки провайдера не пробрасываются наверх: анализ продолжается на эвристике.
      */
-    async enrich(job, analysis, profile) {
+    enrich(job, analysis, profile, options) {
+      const request = lastRequest.then(() => this.request(job, analysis, profile, options));
+      lastRequest = request.catch(() => {});
+      return request;
+    },
+
+    async request(job, analysis, profile, { mode = 'report' } = {}) {
       if (provider === 'heuristic') return null;
       if (!this.available) {
         log('warn', t('model.logUnavailable'), { provider });
@@ -263,7 +272,7 @@ export function createModelAdapter({
       }
       lastCallAt = Date.now();
 
-      const prompt = buildPrompt(job, analysis, profile, { texts });
+      const prompt = buildPrompt(job, analysis, profile, { texts, mode });
       const timeoutMs = model.timeoutMs ?? 30000;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -275,6 +284,8 @@ export function createModelAdapter({
         let tokensOut = 0;
         if (provider === 'openai-compatible') {
           const url = `${secrets.llmBaseUrl.replace(/\/+$/, '')}/chat/completions`;
+          const isGemini38 = /^(?:models\/|google\/)?gemini-3\.8-flash$/.test(secrets.llmModel);
+          const isGoogle = new URL(url).hostname === 'generativelanguage.googleapis.com';
           const response = await fetchImpl(url, {
             method: 'POST',
             headers: {
@@ -283,7 +294,8 @@ export function createModelAdapter({
             },
             body: JSON.stringify({
               model: secrets.llmModel,
-              temperature: model.temperature ?? 0.2,
+              ...(!isGemini38 ? { temperature: model.temperature ?? 0.2 } : {}),
+              ...(isGemini38 && isGoogle ? { reasoning_effort: 'low' } : {}),
               max_tokens: model.maxOutputTokens ?? 1200,
               messages: [
                 { role: 'system', content: t('model.systemPrompt') },
@@ -299,7 +311,11 @@ export function createModelAdapter({
             });
           }
           const payload = await response.json();
-          content = payload?.choices?.[0]?.message?.content ?? null;
+          const choice = payload?.choices?.[0];
+          content = choice?.message?.content ?? null;
+          if (!content && choice?.finish_reason) {
+            log('warn', t('model.logBadJson'), { provider, finishReason: choice.finish_reason });
+          }
           tokensIn = Number(payload?.usage?.prompt_tokens ?? 0);
           tokensOut = Number(payload?.usage?.completion_tokens ?? 0);
         } else if (provider === 'anthropic') {
@@ -346,7 +362,7 @@ export function createModelAdapter({
         const conditions = stringList(parsed.conditions, 6);
         const draft = typeof parsed.draft === 'string' && parsed.draft.trim() ? parsed.draft.trim() : null;
         const notes = stringList(parsed.notes, 6);
-        return { verdict, summary, questions, conditions, draft, notes, provider };
+        return { verdict, summary, questions, conditions, draft: mode === 'proposal' ? draft : null, notes, provider };
       } catch (error) {
         const kind = error.details?.kind ?? (error.name === 'AbortError' ? 'timeout' : 'unknown');
         const reason = error.name === 'AbortError' ? 'timeout' : error.message;
@@ -355,16 +371,13 @@ export function createModelAdapter({
           cooldownUntil = Date.now() + cooldownMs;
         }
         // Разные подсказки для разных причин: лимит лечится паузой, ключ — заменой ключа.
-        const messageKey =
-          kind === 'rate-limit'
-            ? 'model.logRateLimited'
-            : kind === 'auth'
-              ? 'model.logAuthFailed'
-              : kind === 'model-not-found'
-                ? 'model.logModelNotFound'
-                : kind === 'too-long'
-                  ? 'model.logTooLong'
-                  : 'model.logCallFailed';
+        const messageKey = {
+          'rate-limit': 'model.logRateLimited',
+          auth: 'model.logAuthFailed',
+          'model-not-found': 'model.logModelNotFound',
+          precondition: 'model.logPrecondition',
+          'too-long': 'model.logTooLong'
+        }[kind] ?? 'model.logCallFailed';
         log('warn', t(messageKey), { provider, reason, kind });
         return null;
       } finally {

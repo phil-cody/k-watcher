@@ -14,6 +14,7 @@
  * HTML не сохраняется: пишутся только нормализованные поля.
  */
 
+import { randomUUID } from 'node:crypto';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -262,6 +263,7 @@ export class JobStore {
     };
     this.logger = logger;
     this.index = null;
+    this.stateWrite = Promise.resolve();
   }
 
   async init() {
@@ -372,10 +374,30 @@ export class JobStore {
   }
 
   async writeState(patch) {
-    const current = await this.readState();
-    const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
-    await writeJsonAtomic(this.paths.state, next);
-    return next;
+    const write = this.stateWrite.then(async () => {
+      const current = await this.readState();
+      const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
+      await writeJsonAtomic(this.paths.state, next);
+      return next;
+    });
+    this.stateWrite = write.catch(() => {});
+    return write;
+  }
+
+  async saveProposalRequest(job, { userId, chatId }) {
+    const id = randomUUID();
+    await writeJsonAtomic(resolve(this.dataDir, 'proposal-requests', id + '.json'), { userId, chatId, job });
+    return id;
+  }
+
+  async readProposalRequest(id) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) return null;
+    try {
+      return JSON.parse(await readFile(resolve(this.dataDir, 'proposal-requests', id + '.json'), 'utf8'));
+    } catch (error) {
+      if (error.code === 'ENOENT') return null;
+      throw error;
+    }
   }
 
   async appendMessageLog(entry) {
