@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { analyzeReport } from '../src/analysis/compose-analysis.js';
 import { buildPrompt } from '../src/analysis/model-adapter.js';
+import { buildDashboardHtml } from '../src/dashboard/server.js';
 import { dispatchFunnel } from '../src/telegram/funnel-command.js';
 import { dispatchCommand } from '../src/bot/kwork-watcher-bot.js';
 import { makeFixtureJob, makeFixtureProfile } from './helpers/text-fixtures.js';
@@ -15,6 +16,13 @@ const samples=[
  ['Вёрстка и Битрикс','Сверстать макет и подключить управление контентом в Битрикс. CRM делает заказчик.',60000,180000,'Битрикс'],
  ['500 товаров WordPress','Добавить вручную 500 карточек товаров. Автоматизация не подходит.',5000,5000,'WordPress']
 ];
+
+test('панель не выдаёт архивный вердикт и старый минимум за актуальную рекомендацию',()=>{
+ const html=buildDashboardHtml({profile:{headline:'<Сайты>',pricing:{minimum_project_price:777777,currency:'RUB'},portfolio:[]},recent:[{title:'<Задача>',payload:{verdict:'не подходит',notified:true}}]});
+ assert.match(html,/Архивный разбор/);
+ assert.doesNotMatch(html,/не подходит|777777|Рекомендация/);
+ assert.match(html,/&lt;Задача&gt;/);
+});
 
 test('старые ограничения профиля не возвращаются через контекст модели',async()=>{
  const job=makeFixtureJob({title:'CMS',description:'Доработать сайт'});

@@ -681,13 +681,14 @@
     "tableWhen": "Когда",
     "tableId": "ID",
     "tableTitle": "Заголовок",
-    "tableVerdict": "Рекомендация",
+    "tableVerdict": "Состояние разбора",
     "tableNotified": "Уведомление",
     "tableEmpty": "пока пусто",
     "tableYes": "да",
     "tableNo": "нет",
     "profileTitle": "Профиль",
-    "profileLine": "{headline}<br>Минимальная цена: {minimum} {currency}<br>Работ в портфолио: {portfolio}"
+    "profileLine": "{headline}<br>Работ в портфолио: {portfolio}<br>Цена и срок согласуются по конкретному объёму.",
+    "legacyAnalysis": "Архивный разбор — требуется пересмотр"
   },
   "parser": {
     "noTitle": "Не удалось найти заголовок задания в карточке.",

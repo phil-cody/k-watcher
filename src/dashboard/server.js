@@ -37,7 +37,8 @@ export function buildDashboardHtml({
         <td>${escapeHtml(entry.recordedAt ?? '')}</td>
         <td>${escapeHtml(entry.id ?? '—')}</td>
         <td>${escapeHtml(entry.title ?? '—')}</td>
-        <td>${escapeHtml(entry.payload?.verdict ?? '—')}</td>
+        <td>${escapeHtml(['подходит', 'возможно', 'не подходит', 'нужно уточнить'].includes(entry.payload?.verdict)
+          ? t('dashboard.legacyAnalysis') : entry.payload?.verdict ?? '—')}</td>
         <td>${entry.payload?.notified ? t('dashboard.tableYes') : t('dashboard.tableNo')}</td>
       </tr>`
     )
@@ -115,8 +116,6 @@ export function buildDashboardHtml({
     <h2>${escapeHtml(t('dashboard.profileTitle'))}</h2>
     <p>${t('dashboard.profileLine', {
       headline: escapeHtml(profile?.headline ?? '—'),
-      minimum: escapeHtml(profile?.pricing?.minimum_project_price ?? '—'),
-      currency: escapeHtml(profile?.pricing?.currency ?? ''),
       portfolio: escapeHtml((profile?.portfolio ?? []).length)
     })}</p>
   </section>

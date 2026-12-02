@@ -572,12 +572,13 @@ const WITH_PLACEHOLDERS = [
   { path: 'dashboard.tableId' },
   { path: 'dashboard.tableTitle' },
   { path: 'dashboard.tableVerdict' },
+  { path: 'dashboard.legacyAnalysis' },
   { path: 'dashboard.tableNotified' },
   { path: 'dashboard.tableEmpty' },
   { path: 'dashboard.tableYes' },
   { path: 'dashboard.tableNo' },
   { path: 'dashboard.profileTitle' },
-  { path: 'dashboard.profileLine', placeholders: ['headline', 'minimum', 'currency', 'portfolio'] }
+  { path: 'dashboard.profileLine', placeholders: ['headline', 'portfolio'] }
 ];
 
 export const TEXT_CONTRACT = {
