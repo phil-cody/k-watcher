@@ -1,102 +1,47 @@
-/**
- * Сборка анализа: расширенные полномочия модели и правило «черновик только для
- * подходящих заданий».
- */
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dirname, resolve, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-
-import { createTexts } from '../src/texts/texts.js';
-import { analyzeReport } from '../src/analysis/compose-analysis.js';
-import { createModelAdapter } from '../src/analysis/model-adapter.js';
+import { analyzeReport, generateProposal } from '../src/analysis/compose-analysis.js';
+import { renderJobMessage } from '../src/telegram/format.js';
 import { makeFixtureJob, makeFixtureProfile } from './helpers/text-fixtures.js';
 
-const here = dirname(fileURLToPath(import.meta.url));
-const rootDir = resolve(here, '..');
-const texts = createTexts({ rootDir });
-const profile = makeFixtureProfile();
+const profile = makeFixtureProfile({ excluded_work: ['CMS', 'backend'], pricing: {minimum_project_price: 2000, hourly_rate: 700}, portfolio: [] });
 
-/** Фейковый адаптер модели с заданными полями ответа. */
-function fakeModelAdapter(overrides = {}) {
-  return {
-    shouldEnrich: () => true,
-    enrich: async () => ({
-      provider: 'openai-compatible',
-      verdict: null,
-      summary: null,
-      questions: [],
-      conditions: [],
-      draft: null,
-      notes: [],
-      ...overrides
-    })
-  };
-}
-
-test('модель дополняет вердикт, вопросы, условия без черновика', async () => {
-  const job = makeFixtureJob();
-  const result = await analyzeReport(job, profile, {
-    modelAdapter: fakeModelAdapter({
-      verdict: 'возможно',
-      summary: 'Суммари модели',
-      questions: ['Вопрос модели 1'],
-      conditions: ['Условие модели 1'],
-      draft: 'Черновик модели'
-    }),
-    config: { rootDir },
-    texts
-  });
-  assert.equal(result.verdict, 'возможно');
-  assert.deepEqual(result.questions, ['Вопрос модели 1']);
-  assert.deepEqual(result.conditions, ['Условие модели 1']);
-  assert.equal(result.draft, null);
-  assert.equal(result.modelUsed, true);
+test('CMS, низкий бюджет, конкуренция и отсутствие кейса не дают автоматического отказа', async () => {
+  const job = makeFixtureJob({title:'Правки сайта Тильды', description:'Настроить форму и CMS', offersCount:300, budget:{min:500,max:1500,currency:'RUB',text:'500 ₽'}});
+  const result = await analyzeReport(job, profile);
+  assert.equal(result.analysisVersion, 2);
+  assert.equal(result.verdict, 'Требуется ручной разбор');
+  assert.deepEqual(result.platforms, ['Tilda']);
+  assert.equal(result.rate.known, false);
+  assert.equal(result.pricing.known, false);
+  assert.deepEqual(result.risks, []);
+  assert.ok(result.questions.some(q=>/CMS/.test(q)));
+  const message = renderJobMessage(job,result);
+  assert.match(message,/Допустимый максимум/);
+  assert.doesNotMatch(message,/не подходит|ниже минимальной|Стоимость: 1400|Рекомендация:/);
 });
 
-test('для «не подходит» черновик не готовится', async () => {
-  const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-  const result = await analyzeReport(job, profile, { modelAdapter: null, config: { rootDir }, texts });
-  assert.equal(result.verdict, 'не подходит');
-  assert.equal(result.draft, null);
+test('модель дополняет вопросы, но её вердикт не определяет пригодность и не меняет факты', async () => {
+  const job=makeFixtureJob();
+  const result=await analyzeReport(job,profile,{modelAdapter:{shouldEnrich:()=>true,enrich:async()=>({verdict:'не подходит',summary:'Нужна структура сайта',questions:['Какая CMS?'],conditions:['Утвердить страницы'],notes:[]})}});
+  assert.equal(result.verdict,'Требуется ручной разбор');
+  assert.equal(result.facts.find(f=>f.field==='title').value,job.title);
+  assert.deepEqual(result.questions,['Какая CMS?']);
+  assert.equal(result.modelUsed,true);
+  assert.equal(result.draft,null);
 });
 
-test('модель не поднимает «не подходит» до «подходит» при блокирующем риске', async () => {
-  const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-  const result = await analyzeReport(job, profile, {
-    modelAdapter: fakeModelAdapter({ verdict: 'подходит', draft: 'Не должен попасть в результат' }),
-    config: { rootDir },
-    texts
-  });
-  assert.equal(result.verdict, 'не подходит', 'блокирующий риск не перекрывается моделью');
-  assert.equal(result.draft, null, 'для «не подходит» черновик не пишется даже при наличии черновика модели');
+test('офлайн-черновик не переносит прежние ограничения и не обещает неизвестные условия', async () => {
+  const text=await generateProposal(makeFixtureJob({title:'Настроить WordPress',description:'CMS и форма'}),profile);
+  assert.match(text,/Здравствуйте/);
+  assert.match(text,/На Kwork не отправлен/);
+  assert.doesNotMatch(text,/Без backend|CMS — на стороне заказчика|Макет посмотрел|700|2 000|приступить сразу/);
 });
 
-test('реальный адаптер не вызывает модель для «не подходит»', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'compose-'));
-  try {
-    let fetchCalls = 0;
-    const adapter = createModelAdapter({
-      model: { provider: 'openai-compatible' },
-      secrets: { llmBaseUrl: 'https://example.invalid/v1', llmApiKey: 'k', llmModel: 'm' },
-      logger: null,
-      fetchImpl: async () => {
-        fetchCalls += 1;
-        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"summary":"x"}' } }] }), text: async () => '' };
-      },
-      texts,
-      dataDir: dir,
-      timezone: 'Europe/Moscow'
-    });
-    const job = { ...makeFixtureJob(), title: 'Backend', description: 'Нужен backend и API с базой данных Postgres' };
-    const result = await analyzeReport(job, profile, { modelAdapter: adapter, config: { rootDir }, texts });
-    assert.equal(result.verdict, 'не подходит');
-    assert.equal(result.draft, null);
-    assert.equal(fetchCalls, 0, 'модель не вызывается для «не подходит»');
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+test('пустой ответ внешней модели уступает офлайн-черновику и для backend-задачи', async () => {
+  let calls=0;
+  const modelAdapter={available:true,provider:'openai-compatible',enrich:async()=>{calls++;return null;}};
+  const text=await generateProposal(makeFixtureJob({title:'Backend API',description:'Нужен backend и API'}),profile,{modelAdapter});
+  assert.equal(calls,1);
+  assert.match(text,/Черновик для ручной проверки/);
 });

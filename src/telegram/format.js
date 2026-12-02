@@ -72,6 +72,27 @@ export function buildJobSections(job, analysis, { texts: textsInput = null } = {
   const sections = [];
   const missing = t('telegram.valueMissing');
 
+  if (analysis.analysisVersion === 2) {
+    const b = (key) => bold(t(`brief.${key}`));
+    const amounts = analysis.budget;
+    const budgetLines = [amounts.text ? escapeHtml(amounts.text) : missing];
+    if (amounts.desired !== null) budgetLines.push(`${b('desiredBudget')}: ${escapeHtml(amounts.desired)} ${escapeHtml(amounts.currency ?? '')}`);
+    if (amounts.maximum !== null && amounts.maximum !== amounts.desired) budgetLines.push(`${b('maximumBudget')}: ${escapeHtml(amounts.maximum)} ${escapeHtml(amounts.currency ?? '')}`);
+    const clientLines = [];
+    if (job.client?.name) clientLines.push(label(t('telegram.labels.client'), escapeHtml(job.client.name)));
+    const offers = job.extra?.offersCount ?? job.offersCount;
+    if (offers !== null && offers !== undefined) clientLines.push(escapeHtml(t('telegram.labels.clientOffers', { count: offers })));
+    if (job.extra?.kworkCount !== null && job.extra?.kworkCount !== undefined) clientLines.push(escapeHtml(t('telegram.labels.clientOrders', { count: job.extra.kworkCount })));
+    return [
+      `${t('telegram.newJobHeader')}\n${bold(job.title ?? t('brief.untitled'))}\n${escapeHtml(job.url ?? '')}`,
+      `${t('telegram.sections.facts')}\n${budgetLines.join('\n')}\n${clientLines.join('\n')}\n${escapeHtml(job.description ?? t('brief.descriptionAbsent'))}`,
+      `${b('requirements')}\n${analysis.workTypes.map(({ label }) => `• ${escapeHtml(label)}`).join('\n') || missing}\n${analysis.platforms.length ? `${b('platforms')}: ${escapeHtml(analysis.platforms.join(', '))}` : ''}`,
+      `${b('discussion')}\n${escapeHtml(analysis.inferences.modelSummary ?? t('brief.manualReview'))}`,
+      `${t('telegram.sections.unknown')}\n${analysis.unknown.map((item) => `• ${escapeHtml(item)}`).join('\n')}`,
+      `${t('telegram.sections.questions')}\n${analysis.questions.map((item, i) => `${i + 1}. ${escapeHtml(item)}`).join('\n')}\n\n${escapeHtml(t('brief.priceUnknown'))}`
+    ];
+  }
+
   const title = job.title ? escapeHtml(job.title) : t('telegram.texts.jobWithoutTitle');
   sections.push(
     [

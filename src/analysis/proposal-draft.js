@@ -1,5 +1,5 @@
 /**
- * Черновик отклика.
+ * Legacy-черновик. Рабочий путь использует buildOpportunityDraft, без прежних исключений.
  *
  * Стиль: как в реальных откликах пользователя — сначала подтверждение, что
  * материалы понятны, затем конкретный состав работ, стек, ориентир по цене и
@@ -9,8 +9,7 @@
  *  - это черновик для ручной проверки, на Kwork ничего не отправляется;
  *  - в тексте нет внутренних имён и значений проекта (dedupKey, provenance,
  *    kworkCategoryId, названия стратегий парсера и т. п.) — только человеческие данные;
- *  - утверждение «макет посмотрел» допустимо только если ссылка на макет есть
- *    в тексте задания (бот сам страницу задания не открывает);
+ *  - наличие ссылки или вложения не означает просмотра материалов;
  *  - упоминаются только подтверждённые профилем навыки, услуги и работы;
  *  - нет выдуманных фактов об опыте, отзывах и технологиях.
  *
@@ -32,10 +31,11 @@ function textsOf(texts) {
 export function pickStack(profile) {
   const skills = profile?.skills ?? [];
   const wanted = ['HTML', 'CSS', 'SCSS/SASS', 'JavaScript'];
-  const found = wanted.filter((skill) => skills.some((item) => item.toLowerCase() === skill.toLowerCase()));
+  const found = wanted.filter((skill) => skills.some((item) => skill === 'JavaScript'
+    ? /\bjavascript\b/i.test(item)
+    : item.toLowerCase() === skill.toLowerCase()));
   const base = found.length > 0 ? found : skills.slice(0, 3);
-  const hasJs = base.some((item) => /javascript/i.test(item));
-  return hasJs || base.length === 0 ? base.join(', ') : [...base, 'JavaScript'].join(', ');
+  return base.join(', ');
 }
 
 /** Портфолио: только совпавшие по ключевым словам задания работы. */

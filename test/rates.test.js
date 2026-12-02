@@ -21,7 +21,7 @@ import { makeFixtureJob, makeFixtureProfile } from './helpers/text-fixtures.js';
 const here = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(here, '..');
 const texts = createTexts({ rootDir });
-const profile = JSON.parse(readFileSync(resolve(rootDir, 'config', 'performer-profile.json'), 'utf8'));
+const profile = JSON.parse(readFileSync(resolve(rootDir, 'test', 'fixtures', 'legacy', 'performer-profile.json'), 'utf8'));
 
 test('countContentSections распознаёт список, явное число и одну секцию', () => {
   const numbered = ['1. Шапка', '2. Баннер', '3. Услуги', '4. Контакты'].join('\n');
@@ -192,14 +192,15 @@ test('черновик не утверждает, что видел макет, 
   assert.match(draft.text, /Есть ли готовый макет в Figma или PSD/);
 });
 
-test('черновик утверждает просмотр макета, если ссылка есть в задании', () => {
+test('ссылка на макет не является доказательством его просмотра', () => {
   const job = makeFixtureJob({
     description: 'Сверстать 2 страницы по макету Figma. Ссылку на проект прилагаю: https://www.figma.com/design/ABC'
   });
   const analysis = analyzeJob(job, profile, { texts });
   const draft = buildProposalDraft(job, { ...analysis, rate: estimateRate(job, profile, { texts }) }, profile, { texts });
 
-  assert.match(draft.text, /Макет посмотрел/);
+  assert.doesNotMatch(draft.text, /Макет посмотрел/);
+  assert.match(draft.text, /В описании есть ссылка на макет/);
   assert.doesNotMatch(draft.text, /Есть ли готовый макет/);
 });
 
@@ -230,7 +231,8 @@ test('pickStack берёт только подтверждённые навык�
   assert.equal(pickStack(profile), 'HTML, CSS, SCSS/SASS, JavaScript');
   const withoutJs = pickStack({ skills: ['HTML', 'CSS'] });
   assert.match(withoutJs, /HTML, CSS/);
-  assert.match(withoutJs, /JavaScript/, 'JavaScript добавляется только как подтверждённая база профиля');
+  assert.doesNotMatch(withoutJs, /JavaScript/, 'неподтверждённый JavaScript не добавляется');
+  assert.equal(pickStack({ skills: ['HTML', 'Базовый JavaScript: меню, табы'] }), 'HTML, JavaScript');
   assert.equal(pickStack({ skills: [] }), '');
 });
 

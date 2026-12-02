@@ -321,7 +321,7 @@ test('отчёт по каждому заданию содержит факты 
     );
     for (const message of messages) {
       assert.match(message, /📌 <b>Факты из карточки<\/b>/);
-      assert.match(message, /🧭 <b>Вывод<\/b>/);
+      assert.match(message, /<b>Состав работы по описанию<\/b>/);
       assert.match(message, /❓ <b>Неизвестно<\/b>/);
       assert.doesNotMatch(message, /✍️ <b>Черновик отклика<\/b> \(только для ручной проверки, на Kwork не отправлен\)/);
       // Разметка должна быть корректной: без незакрытых тегов.
@@ -352,10 +352,10 @@ test('анализ с эвристикой не делает сетевых вы
   const parsed = parser.parse(fixture('listing-standard.html'), { sourceUrl: 'https://kwork.ru/projects' });
   const analysis = await analyzeReport(parsed.jobs[0], profile, { modelAdapter: null, config: { ...config, dataDir: tmpdir() } });
   assert.equal(analysis.modelUsed, false);
-  assert.equal(analysis.provider, 'heuristic');
+  assert.equal(analysis.provider, 'requirements');
   assert.equal(analysis.draft, null);
   const message = renderJobMessage(parsed.jobs[0], analysis);
-  assert.match(message, /Рекомендация: /);
+  assert.match(message, /Требуется ручной разбор/);
 });
 
 

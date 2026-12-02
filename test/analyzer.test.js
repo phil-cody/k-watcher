@@ -9,7 +9,7 @@ import { buildProposalDraft } from '../src/analysis/proposal-draft.js';
 import { renderJobMessage, renderJobMessages, splitMessage } from '../src/telegram/format.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const realProfile = JSON.parse(readFileSync(resolve(here, '..', 'config', 'performer-profile.json'), 'utf8'));
+const realProfile = JSON.parse(readFileSync(resolve(here, 'fixtures', 'legacy', 'performer-profile.json'), 'utf8'));
 
 const completeProfile = {
   ...realProfile,

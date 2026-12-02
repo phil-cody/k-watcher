@@ -1,19 +1,15 @@
-import { analyzeJob } from './analyzer.js';
 import { createTexts } from '../texts/texts.js';
-import { estimateRate } from './rate-estimator.js';
-
-/** Риски, которые модель не может перекрыть своим вердиктом (жёсткая безопасность). */
-const HARD_BLOCKING_CODES = new Set(['excluded_work', 'backend_requested']);
+import { buildOpportunityBrief, buildOpportunityDraft } from './opportunity-brief.js';
 
 export async function analyzeReport(job, profile, { modelAdapter = null, config = {}, texts = null } = {}) {
   // Тексты создаются один раз на процесс и переиспользуются всеми слоями.
   const textsObject = texts ?? createTexts({ rootDir: config.rootDir ?? process.cwd() });
-  const analysis = analyzeJob(job, profile, { ...config, texts: textsObject });
+  const analysis = buildOpportunityBrief(job, profile, { texts: textsObject });
 
-  const rate = estimateRate(job, profile, { texts: textsObject });
+  const rate = { known: false };
   let modelNotes = null;
   if (modelAdapter) {
-    // Selective-режим экономит бесплатную квоту: понятные задания модель не трогает.
+    // Адаптер сам проверяет доступность, интервал и квоту провайдера.
     const shouldEnrich =
       typeof modelAdapter.shouldEnrich !== 'function' || modelAdapter.shouldEnrich(job, analysis);
     const enrichment = shouldEnrich ? await modelAdapter.enrich(job, { ...analysis, rate }, profile, { mode: 'report' }) : null;
@@ -26,17 +22,7 @@ export async function analyzeReport(job, profile, { modelAdapter = null, config 
         conditions: enrichment.conditions,
         verdict: enrichment.verdict
       };
-      // Оценка задания моделью: может уточнить эвристический вердикт, но не перекрывает
-      // жёсткие блокирующие риски (исключённая работа, backend) — их не «поднять» до «подходит».
-      if (enrichment.verdict) {
-        const hardBlocking = analysis.risks.some(
-          (risk) => HARD_BLOCKING_CODES.has(risk.code) || (risk.code === 'budget_below_minimum' && analysis.budget?.belowMinimum)
-        );
-        if (!hardBlocking || enrichment.verdict === 'не подходит') {
-          analysis.verdict = enrichment.verdict;
-          analysis.verdictLabel = enrichment.verdict;
-        }
-      }
+      // Ответ модели не меняет факты и не становится вердиктом о пригодности.
       // Вопросы заказчику и предварительные условия модель составляет сама.
       if (enrichment.questions?.length > 0) analysis.questions = enrichment.questions;
       if (enrichment.conditions?.length > 0) analysis.conditions = enrichment.conditions;
@@ -68,6 +54,8 @@ export async function analyzeReport(job, profile, { modelAdapter = null, config 
 
 export async function generateProposal(job, profile, { modelAdapter, texts } = {}) {
   const analysis = await analyzeReport(job, profile, { texts });
-  const result = await modelAdapter.enrich(job, analysis, profile, { mode: 'proposal' });
-  return result?.draft ?? null;
+  const result = modelAdapter?.available && modelAdapter.provider !== 'heuristic'
+    ? await modelAdapter.enrich(job, analysis, profile, { mode: 'proposal' })
+    : null;
+  return result?.draft || buildOpportunityDraft(job, analysis);
 }

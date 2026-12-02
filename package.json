@@ -18,7 +18,8 @@
     "categories:refresh": "node src/index.js categories-refresh",
     "config:check": "node src/index.js config-check",
     "reset": "node src/index.js reset",
-    "dashboard": "node src/index.js dashboard"
+    "dashboard": "node src/index.js dashboard",
+    "funnel": "node src/funnel.js"
   },
   "dependencies": {},
   "devDependencies": {}

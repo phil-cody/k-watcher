@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto';
 import { resolveCategoryInput } from '../storage/category-store.js';
 import { buildPollPlan, allProjectsUrl } from '../source/poll-plan.js';
 import { createTexts, format } from '../texts/texts.js';
+import { dispatchFunnel } from '../telegram/funnel-command.js';
 
 /** Описание плана опроса — показывается пользователю перед живым запуском. */
 export function describePlan(config, { texts = null, selection = null } = {}) {
@@ -462,6 +463,16 @@ export async function dispatchCommand(
   }
 
   switch (command) {
+    case 'funnel': {
+      if (!telegramState?.isApproved(fromUserId) || Number(fromChatId) !== Number(fromUserId)) {
+        return { action: null, reply: 'Журнал доступен зарегистрированному пользователю в личном чате с ботом.' };
+      }
+      try {
+        return { action: 'funnel', reply: await dispatchFunnel(args, { dataDir: config.dataDir, userId: fromUserId }) };
+      } catch (error) {
+        return { action: null, reply: `Журнал не изменён: ${error.message}` };
+      }
+    }
     case 'start':
       // Доступ открыт всем: подтверждение владельцем не требуется.
       if (telegramState) {
@@ -844,9 +855,6 @@ export class KworkWatcherBot {
   async sendProposal(chatId, fromId, job, t) {
     const { profile } = await this.profileFor(fromId);
     if (!profile) return this.reply(chatId, this.texts.t('commands.onboarding.profileMissing'));
-    if (!this.modelAdapter?.available || this.modelAdapter.provider === 'heuristic') {
-      return this.reply(chatId, t('notConfigured'));
-    }
     const draft = await generateProposal(job, profile, {
       modelAdapter: this.modelAdapter,
       texts: this.texts

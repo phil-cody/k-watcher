@@ -95,6 +95,7 @@ export function buildPrompt(job, analysis, profile, { texts = null, mode = 'repo
         title: job.title,
         description: job.description,
         budget: job.budget?.text ?? null,
+        budgetAmounts: analysis.analysisVersion === 2 ? analysis.budget : undefined,
         category: job.declaredCategory
       }),
       analysis: JSON.stringify({
@@ -106,15 +107,23 @@ export function buildPrompt(job, analysis, profile, { texts = null, mode = 'repo
         assumptions: analysis.assumptions,
         pricing: analysis.pricing,
         estimate: analysis.estimate,
-        rate: analysis.rate
+        rate: analysis.rate,
+        workTypes: analysis.workTypes, platforms: analysis.platforms,
+        analysisVersion: analysis.analysisVersion
       }),
       profile: JSON.stringify({
-        headline: profile?.headline,
-        skills: profile?.skills,
+        headline: analysis.analysisVersion === 2 ? undefined : profile?.headline,
+        skills: analysis.analysisVersion === 2 ? undefined : profile?.skills,
+        portfolio: profile?.portfolio?.map(({ name, description, stack }) => ({ name, description, stack })),
+        services: analysis.analysisVersion === 2 ? undefined : profile?.services,
         tone: profile?.proposal_preferences?.tone,
-        excluded_work: profile?.excluded_work,
-        pricing: profile?.pricing,
-        availability: profile?.availability
+        excluded_work: analysis.analysisVersion === 2 ? undefined : profile?.excluded_work,
+        pricing: analysis.analysisVersion === 2 ? undefined : profile?.pricing,
+        // Existing user profiles may still contain the retired evaluator's
+        // assumptions. Do not feed them back into the neutral requirements brief.
+        experience_summary: analysis.analysisVersion === 2 ? undefined : profile?.experience_summary,
+        notes: analysis.analysisVersion === 2 ? undefined : profile?.notes,
+        availability: analysis.analysisVersion === 2 ? undefined : profile?.availability
       })
     })
     .join('\n');
@@ -217,12 +226,12 @@ export function createModelAdapter({
     /**
      * Стоит ли вообще обращаться к модели для этого задания.
      *
-     * Модель вызывается для «возможно» (уточняет оценку, вопросы, условия, черновик) и для
-     * «нужно уточнить» (помогает составить уточняющие вопросы). Для уверенного «подходит»
-     * черновик пишет эвристика (без затрат квоты), а для «не подходит» модель не нужна.
+     * В версии 2 модель дополняет разбор каждого задания в пределах настроенной
+     * квоты. Проверка старых вердиктов оставлена для совместимости с legacy-анализом.
      */
     shouldEnrich(job, analysis) {
       if (provider === 'heuristic' || !this.available) return false;
+      if (analysis?.analysisVersion === 2) return true;
       const verdict = analysis?.verdict;
       return verdict === 'возможно' || verdict === 'нужно уточнить';
     },
