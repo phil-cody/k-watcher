@@ -14,13 +14,18 @@ import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
+function positiveId(value) {
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 /** Приведение записи пользователя к единому виду. */
 function normalizeUser(user) {
-  const id = Number(user?.id);
-  if (!Number.isFinite(id)) return null;
+  const id = positiveId(user?.id);
+  if (id === null) return null;
   return {
     id,
-    chatId: Number.isFinite(Number(user?.chatId)) ? Number(user.chatId) : null,
+    chatId: positiveId(user?.chatId) === id ? id : null,
     username: user?.username ?? null,
     name: user?.name ?? null,
     addedAt: user?.addedAt ?? null
@@ -33,14 +38,14 @@ export class TelegramState {
     this.data = {
       offset: 0,
       chatId: null,
-      ownerId: Number.isFinite(Number(ownerId)) ? Number(ownerId) : null,
+      ownerId: positiveId(ownerId),
       approvedUsers: [],
       seenUsers: [],
       knownUsers: {},
       publishedMenus: {},
       updatedAt: null
     };
-    if (Number.isFinite(Number(ownerId))) {
+    if (positiveId(ownerId) !== null) {
       // Владелец из окружения (TELEGRAM_ALLOWED_USER_ID) подтверждён по определению.
       this.data.approvedUsers = [Number(ownerId)];
     }
@@ -51,24 +56,24 @@ export class TelegramState {
       try {
         const parsed = JSON.parse(await readFile(this.path, 'utf8'));
         const approved = Array.isArray(parsed.approvedUsers)
-          ? parsed.approvedUsers.map(Number).filter((id) => Number.isFinite(id))
+          ? parsed.approvedUsers.map(positiveId).filter((id) => id !== null)
           : [];
         // Совместимость: раньше был только chatId одного пользователя.
-        if (approved.length === 0 && Number.isFinite(Number(parsed.chatId))) {
+        if (approved.length === 0 && positiveId(parsed.chatId) !== null) {
           approved.push(Number(parsed.chatId));
         }
         this.data = {
           offset: Number(parsed.offset) || 0,
-          chatId: Number.isFinite(Number(parsed.chatId)) ? Number(parsed.chatId) : null,
-          ownerId: Number.isFinite(Number(parsed.ownerId))
+          chatId: positiveId(parsed.chatId) !== null ? Number(parsed.chatId) : null,
+          ownerId: positiveId(parsed.ownerId) !== null
             ? Number(parsed.ownerId)
-            : Number.isFinite(Number(parsed.chatId))
+            : positiveId(parsed.chatId) !== null
               ? Number(parsed.chatId)
               : this.data.ownerId,
           approvedUsers: [...new Set(approved)],
           // Пользователи, которые уже подключались: по ним показываем «новый» в логах.
           seenUsers: Array.isArray(parsed.seenUsers)
-            ? parsed.seenUsers.map(Number).filter((id) => Number.isFinite(id))
+            ? parsed.seenUsers.map(positiveId).filter((id) => id !== null)
             : [],
           publishedMenus:
             parsed.publishedMenus && typeof parsed.publishedMenus === 'object' ? parsed.publishedMenus : {},
@@ -129,13 +134,13 @@ export class TelegramState {
   }
 
   isApproved(userId) {
-    const id = Number(userId);
-    if (!Number.isFinite(id)) return false;
+    const id = positiveId(userId);
+    if (id === null) return false;
     return this.data.approvedUsers.includes(id);
   }
 
   isOwner(userId) {
-    return Number(userId) === this.primaryUserId;
+    return positiveId(userId) !== null && positiveId(userId) === this.primaryUserId;
   }
 
   /** Кому отправлять уведомления: чаты всех подтверждённых пользователей. */
@@ -143,20 +148,20 @@ export class TelegramState {
     const ids = new Set();
     for (const userId of this.data.approvedUsers) {
       const known = this.data.knownUsers[String(userId)];
-      const chatId = known?.chatId ?? (Number.isFinite(this.data.chatId) ? this.data.chatId : null);
-      if (Number.isFinite(Number(chatId))) ids.add(Number(chatId));
+      const chatId = known?.chatId ?? (this.data.chatId === userId ? userId : null);
+      if (positiveId(chatId) !== null) ids.add(Number(chatId));
     }
     return [...ids];
   }
 
   /** Запомнить пользователя, который написал боту (ещё без доступа). */
   rememberUser({ userId, chatId = null, username = null, name = null }) {
-    const id = Number(userId);
-    if (!Number.isFinite(id)) return null;
+    const id = positiveId(userId);
+    if (id === null) return null;
     const existing = this.data.knownUsers[String(id)] ?? { id };
     const user = {
       ...existing,
-      chatId: Number.isFinite(Number(chatId)) ? Number(chatId) : existing.chatId ?? null,
+      chatId: positiveId(chatId) === id ? id : existing.chatId ?? null,
       username: username ?? existing.username ?? null,
       name: name ?? existing.name ?? null,
       addedAt: existing.addedAt ?? new Date().toISOString()
@@ -164,7 +169,7 @@ export class TelegramState {
     this.data.knownUsers[String(id)] = user;
     // Первому написавшему бот отвечает: его чат становится основным.
     if (!Number.isFinite(this.data.chatId) && user.chatId) this.data.chatId = user.chatId;
-    if (!Number.isFinite(this.data.ownerId)) this.data.ownerId = id;
+    if (this.primaryUserId === null) this.data.ownerId = id;
     return user;
   }
 
@@ -173,16 +178,16 @@ export class TelegramState {
    * @returns {boolean} true, если это действительно первое подключение.
    */
   markNewUser(userId) {
-    const id = Number(userId);
-    if (!Number.isFinite(id)) return false;
+    const id = positiveId(userId);
+    if (id === null) return false;
     if (this.data.seenUsers.includes(id)) return false;
     this.data.seenUsers.push(id);
     return true;
   }
 
   approveUser(userId) {
-    const id = Number(userId);
-    if (!Number.isFinite(id)) return false;
+    const id = positiveId(userId);
+    if (id === null) return false;
     if (!this.data.approvedUsers.includes(id)) this.data.approvedUsers.push(id);
     const known = this.data.knownUsers[String(id)];
     if (known?.chatId && !Number.isFinite(this.data.chatId)) this.data.chatId = known.chatId;

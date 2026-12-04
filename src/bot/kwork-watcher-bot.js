@@ -2,9 +2,9 @@
  * Telegram-бот: команды пользователя и запуск планировщика в одном процессе.
  *
  * Границы:
- *  - бот отвечает только пользователю TELEGRAM_ALLOWED_USER_ID;
- *  - бот умеет ровно три вещи: показать состояние, поставить опрос на паузу,
- *    возобновить опрос. Никаких действий на Kwork он не выполняет.
+ *  - каждый пользователь работает в личном чате со своим профилем и категориями;
+ *  - управление общим опросом и расходом доступно владельцу;
+ *  - никаких действий на Kwork бот не выполняет.
  */
 
 import { generateProposal } from '../analysis/compose-analysis.js';
@@ -15,6 +15,9 @@ import { createHash } from 'node:crypto';
 import { resolveCategoryInput } from '../storage/category-store.js';
 import { buildPollPlan, allProjectsUrl } from '../source/poll-plan.js';
 import { createTexts, format } from '../texts/texts.js';
+import { dispatchFunnel, funnelLeadMessage } from '../telegram/funnel-command.js';
+import { runFunnel } from '../funnel.js';
+import { resolveMenuCommand } from '../telegram/command-menu.js';
 
 /** Описание плана опроса — показывается пользователю перед живым запуском. */
 export function describePlan(config, { texts = null, selection = null } = {}) {
@@ -256,7 +259,7 @@ export async function publishTelegramCommands({
   const textsObject = texts ?? createTexts({ rootDir: process.cwd() });
   const general = buildTelegramCommands({ texts, config, owner: false });
   const ownerMenu = buildTelegramCommands({ texts, config, owner: true });
-  const ownerChat = Number.isFinite(Number(ownerChatId)) && ownerChatId !== null ? Number(ownerChatId) : null;
+  const ownerChat = Number.isSafeInteger(Number(ownerChatId)) && Number(ownerChatId) > 0 ? Number(ownerChatId) : null;
 
   // Уже опубликованные наборы запоминаем: Telegram не нужно получать одно и то же
   // при каждом запуске. При смене набора или имени команды отпечаток изменится.
@@ -268,11 +271,11 @@ export async function publishTelegramCommands({
   if (general.length > 0 && published.general !== generalPrint) {
     plan.push({ scope: 'general', commands: general, chatId: null, fingerprint: generalPrint });
   }
-  if (ownerChat && ownerMenu.length > general.length && published.owner !== ownerPrint) {
+  if (ownerChat && ownerMenu.length > general.length && (published.owner !== ownerPrint || published.ownerChatId !== ownerChat)) {
     plan.push({ scope: 'owner', commands: ownerMenu, chatId: ownerChat, fingerprint: ownerPrint });
   }
   // Старое меню владельца нужно убрать, если его чат больше не известен.
-  const staleOwnerMenu = !ownerChat && published.owner;
+  const staleOwnerMenu = published.owner && (!ownerChat || published.ownerChatId !== ownerChat || ownerMenu.length <= general.length);
 
   if (plan.length === 0 && !staleOwnerMenu) {
     logger?.info(textsObject.t('logs.telegramCommandsUnchanged', { count: general.length }));
@@ -295,12 +298,15 @@ export async function publishTelegramCommands({
       await telegramState?.save({ publishedMenus: next });
     }
     if (staleOwnerMenu) {
-      await client.deleteCommands({ chatId: Number(published.ownerChatId) }).catch(() => {});
-      await client.deleteCommands().catch(() => {});
-      const next = { ...(telegramState?.publishedMenus ?? {}) };
-      delete next.owner;
-      delete next.ownerChatId;
-      await telegramState?.save({ publishedMenus: next });
+      if (Number.isSafeInteger(published.ownerChatId) && published.ownerChatId > 0 && published.ownerChatId !== ownerChat) {
+        await client.deleteCommands({ chatId: published.ownerChatId }).catch(() => {});
+      }
+      if (!ownerChat || ownerMenu.length <= general.length) {
+        const next = { ...(telegramState?.publishedMenus ?? {}) };
+        delete next.owner;
+        delete next.ownerChatId;
+        await telegramState?.save({ publishedMenus: next });
+      }
     }
   } catch (error) {
     logger?.warn(textsObject.t('logs.telegramCommandsFailed'), { reason: error.message });
@@ -449,19 +455,32 @@ export async function dispatchCommand(
 ) {
   const textsObject = texts ?? createTexts({ rootDir: config?.rootDir ?? process.cwd() });
   const t = (path, params) => textsObject.t(path, params);
-  const raw = String(text ?? '').trim();
+  const menuAction = resolveMenuCommand(text);
+  if (menuAction.prompt) return { action: 'command-input', alias: menuAction.alias, reply: menuAction.prompt, replyOptions: { parseMode: null } };
+  const raw = String(menuAction.text ?? '').trim();
   if (!raw.startsWith('/')) return null;
   const [commandRaw, ...args] = raw.split(/\s+/);
   const command = commandRaw.slice(1).split('@')[0].toLowerCase();
 
   // Команды управления доступом — только владелец. Остальным их не показывают
   // в меню (см. publishTelegramCommands) и не выполняют.
-  const OWNER_ONLY = new Set(['users', 'usage']);
+  const OWNER_ONLY = new Set(['users', 'usage', 'pause', 'resume']);
   if (OWNER_ONLY.has(command) && telegramState && !telegramState.isOwner(fromUserId)) {
     return { action: null, reply: t('commands.onboarding.ownerOnly') };
   }
 
   switch (command) {
+    case 'funnel': {
+      if (!telegramState?.isApproved(fromUserId) || Number(fromChatId) !== Number(fromUserId)) {
+        return { action: null, reply: 'Журнал доступен зарегистрированному пользователю в личном чате с ботом.' };
+      }
+      try {
+        return { action: 'funnel', reply: await dispatchFunnel(args, { dataDir: config.dataDir, userId: fromUserId }),
+          replyOptions: { parseMode: null } };
+      } catch (error) {
+        return { action: null, reply: `Журнал не изменён: ${error.message}`, replyOptions: { parseMode: null } };
+      }
+    }
     case 'start':
       // Доступ открыт всем: подтверждение владельцем не требуется.
       if (telegramState) {
@@ -486,11 +505,11 @@ export async function dispatchCommand(
         action: null,
         reply: buildStartMessage({ config, profile, schedulerState, texts: textsObject })
       };
+    case 'cancel':
+      return { action: 'cancel-input', reply: 'Ожидание ввода отменено.', replyOptions: { parseMode: null } };
     case 'help':
-      return {
-        action: null,
-        reply: buildStartMessage({ config, profile, schedulerState, texts: textsObject })
-      };
+      return { action: null, reply: buildTelegramCommands({ texts: textsObject, config, owner: telegramState?.isOwner(fromUserId) ?? true })
+        .map(({ command, description }) => `/${command} — ${description}`).join('\n'), replyOptions: { parseMode: null } };
     case 'users': {
       if (!telegramState) {
         return { action: null, reply: t('commands.unknownCommand', { command }) };
@@ -757,7 +776,6 @@ export class KworkWatcherBot {
     modelUsage = null,
     telegramState = null,
     profiles = null,
-    profileTemplate = null,
     categories = null,
     categoryCatalog = null,
     pendingProfileUploads = null,
@@ -785,13 +803,12 @@ export class KworkWatcherBot {
     this.modelAdapter = modelAdapter;
     this.modelUsage = modelUsage;
     this.profiles = profiles;
-    // Шаблон профиля: отправляется пользователю по /profile template.
-    this.profileTemplate = profileTemplate;
     // Персональные категории заданий.
     this.categories = categories;
     this.categoryCatalog = categoryCatalog;
     // Кто из пользователей ждёт загрузки профиля: { userId: expiresAt }.
     this.pendingProfileUploads = pendingProfileUploads ?? new Map();
+    this.pendingCommandInputs = new Map();
     // Когда пользователь загружал профиль: защита от частых загрузок.
     this.profileUploadAttempts = new Map();
     // Часы процесса: внедряются в тестах, чтобы проверки времени были детерминированными.
@@ -825,7 +842,7 @@ export class KworkWatcherBot {
     const approved = this.telegramState?.isApproved(fromId) ?? (Number(fromId) === this.ownerId);
     const id = /^proposal:([a-f0-9-]{36})$/.exec(callbackData ?? '')?.[1];
     const request = approved && id && chatId && await this.store.readProposalRequest(id);
-    const allowed = request && request.userId === fromId && request.chatId === chatId;
+    const allowed = Number(chatId) === Number(fromId) && Number(fromId) > 0 && request && request.userId === fromId && request.chatId === chatId;
     const pending = allowed && this.proposalTasks.get(chatId);
     await this.client.call('answerCallbackQuery', {
       callback_query_id: callbackId,
@@ -844,9 +861,6 @@ export class KworkWatcherBot {
   async sendProposal(chatId, fromId, job, t) {
     const { profile } = await this.profileFor(fromId);
     if (!profile) return this.reply(chatId, this.texts.t('commands.onboarding.profileMissing'));
-    if (!this.modelAdapter?.available || this.modelAdapter.provider === 'heuristic') {
-      return this.reply(chatId, t('notConfigured'));
-    }
     const draft = await generateProposal(job, profile, {
       modelAdapter: this.modelAdapter,
       texts: this.texts
@@ -859,8 +873,36 @@ ${draft}`)) {
     }
   }
 
+  async handleFunnelCallback({ callbackId, callbackData, fromId, chatId }) {
+    const match = /^funnel:(track|drafted|sent|replied|ordered|completed|reviewed):([a-f0-9-]{36})$/.exec(callbackData ?? '');
+    const approved = this.telegramState?.isApproved(fromId) ?? (Number(fromId) === this.ownerId);
+    const privateChat = Number(chatId) === Number(fromId) && Number.isSafeInteger(Number(fromId)) && Number(fromId) > 0;
+    const request = approved && privateChat && match && await this.store.readProposalRequest(match[2]);
+    const allowed = request && request.userId === fromId && request.chatId === chatId;
+    await this.client.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: this.texts.t(`telegram.proposal.${allowed ? 'accepted' : 'unavailable'}`)
+    }).catch(() => {});
+    if (!allowed) return;
+    try {
+      const id = request.job.id ? String(request.job.id) :
+        `url-${createHash('sha256').update(request.job.url ?? match[2]).digest('hex')}`;
+      const args = match[1] === 'track'
+        ? ['track', `--id=${id}`, `--title=${request.job.title}`, ...(request.job.url ? [`--url=${request.job.url}`] : [])]
+        : ['stage', `--id=${id}`, `--stage=${match[1]}`];
+      const report = await runFunnel([...args, `--account=${fromId}`, `--data-dir=${this.config.dataDir}`],
+        { now: new Date(this.now()).toISOString() });
+      const { text, replyMarkup } = funnelLeadMessage(report.leads.find((lead) => lead.id === id), match[2]);
+      await this.reply(chatId, text, { parseMode: null, replyMarkup });
+    } catch (error) {
+      await this.reply(chatId, `Журнал не изменён: ${error.message}`, { parseMode: null });
+    }
+  }
+
   async handleIncoming(message) {
+    if (message.callbackData?.startsWith('funnel:') && message.callbackId) return this.handleFunnelCallback(message);
     if (message.callbackId) return this.handleProposalCallback(message);
+    if (this.telegramState && (!this.telegramState.isApproved(message.fromId) || Number(message.fromId) <= 0 || Number(message.chatId) !== Number(message.fromId))) return null;
     // Первое сообщение делает чат известным: без этого уведомления отправлять некуда.
     if (this.client && !this.client.chatId && message.chatId) {
       this.client.chatId = message.chatId;
@@ -877,8 +919,17 @@ ${draft}`)) {
       return null;
     }
 
+    const inputKey = `${message.fromId}:${message.chatId}`;
+    let commandText = String(message.text ?? '');
+    const pendingInput = this.pendingCommandInputs.get(inputKey);
+    if (commandText.startsWith('/')) this.pendingCommandInputs.delete(inputKey);
+    else if (pendingInput) {
+      this.pendingCommandInputs.delete(inputKey);
+      if (pendingInput.expiresAt <= this.now()) return this.reply(message.chatId, 'Время ожидания истекло. Выберите нужную команду в меню заново.', { parseMode: null });
+      commandText = `/${pendingInput.alias} ${commandText}`;
+    }
     const { profile, source } = await this.profileFor(message.fromId);
-    const result = await dispatchCommand(message.text, {
+    const result = await dispatchCommand(commandText, {
       config: this.config,
       // Профиль конкретного пользователя: у каждого он свой.
       profile,
@@ -902,6 +953,16 @@ ${draft}`)) {
       this.logger?.debug(this.texts.t('logs.messageWithoutCommand'));
       return null;
     }
+    if (result.action === 'registered') await this.syncRecipients();
+    if (result.action === 'registered' && this.telegramState?.isOwner(message.fromId)) {
+      await publishTelegramCommands({ client: this.client, texts: this.texts, config: this.config,
+        logger: this.logger, ownerChatId: message.chatId, telegramState: this.telegramState });
+    }
+    if (result.action === 'command-input') {
+      this.pendingProfileUploads.delete(Number(message.fromId));
+      this.pendingCommandInputs.set(inputKey, { alias: result.alias, expiresAt: this.now() + 5 * 60 * 1000 });
+    }
+    if (result.action === 'cancel-input') this.pendingProfileUploads.delete(Number(message.fromId));
     if (result.action === 'resume' && this.scheduler && !this.scheduler.running) {
       if (this.schedulerTask) await this.schedulerTask;
       this.runScheduler();
@@ -909,7 +970,7 @@ ${draft}`)) {
     // Ответ отправляем через reply: сбой сети или блокировки чата не должен
     // прерывать обработку команды — действие уже выполнено, запись состояния будет ниже.
     if (this.client && result.reply) {
-      await this.reply(message.chatId, result.reply);
+      for (const part of splitMessage(result.reply)) await this.reply(message.chatId, part, result.replyOptions ?? { parseMode: null });
     }
     // /profile upload — ждём файл от этого пользователя 5 минут.
     if (result.action === 'profile-upload' && Number.isFinite(Number(message.fromId))) {
@@ -917,7 +978,7 @@ ${draft}`)) {
     }
     // /profile template — отправляем шаблон файлом.
     if (result.action === 'profile-template') {
-      await this.sendProfileTemplate(message.chatId);
+      await this.sendProfileTemplate(message.chatId, message.fromId);
     }
     // /categories — сохраняем или сбрасываем персональный выбор категорий.
     if (result.action === 'categories-set' && this.categories) {
@@ -953,7 +1014,7 @@ ${draft}`)) {
     const recipients = [];
     for (const userId of this.telegramState.approvedUsers) {
       const chatId = this.telegramState.chatIdOf(userId) ?? (this.telegramState.isOwner(userId) ? this.client?.chatId : null);
-      if (!Number.isFinite(Number(chatId))) continue;
+      if (!Number.isSafeInteger(Number(chatId)) || Number(chatId) <= 0 || Number(chatId) !== Number(userId)) continue;
       recipients.push({ userId: Number(userId), chatId: Number(chatId) });
     }
     await this.store.writeState({ telegram: { recipients } });
@@ -1091,9 +1152,14 @@ ${draft}`)) {
   }
 
   /** Отправка шаблона профиля файлом. */
-  async sendProfileTemplate(chatId) {
+  async sendProfileTemplate(chatId, userId = chatId) {
     if (!this.client) return false;
-    const template = this.profileTemplate;
+    const personal = await this.profileFor(userId);
+    const template = { text: JSON.stringify(personal.source === 'personal' && personal.profile ? personal.profile : {
+      profile_version: 3, language: 'ru', headline: '', skills: [], portfolio: [], services: [],
+      pricing: { currency: 'RUB', hourly_rate: null, minimum_project_price: null },
+      proposal_preferences: { tone: 'professional_friendly', questions_before_quote: [] }
+    }, null, 2) };
     if (!template?.text) {
       await this.reply(chatId, this.texts.t('commands.onboarding.profileNoTemplate'));
       return false;
@@ -1131,7 +1197,7 @@ ${draft}`)) {
     // Владельцу — расширенный набор (с /users и /usage).
     if (this.client) {
       const ownerId = this.ownerId;
-      const ownerChatId = ownerId ? this.telegramState?.chatIdOf(ownerId) ?? this.client.chatId : this.client.chatId;
+      const ownerChatId = ownerId ? this.telegramState?.chatIdOf(ownerId) ?? (this.client.chatId === ownerId ? ownerId : null) : null;
       await publishTelegramCommands({
         client: this.client,
         texts: this.texts,

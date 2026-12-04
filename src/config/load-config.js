@@ -206,14 +206,10 @@ export function validateProfile(profile) {
   if (!profile || typeof profile !== 'object') return { ok: false, errors: ['Профиль пуст'], warnings };
 
   if (!Array.isArray(profile.skills) || profile.skills.length === 0) {
-    warnings.push('В профиле нет skills: уверенная оценка соответствия будет помечена как предварительная.');
+    warnings.push('В профиле нет skills: черновик не должен обещать конкретные технологии.');
   }
   if (!Array.isArray(profile.portfolio) || profile.portfolio.length === 0) {
     warnings.push('В профиле нет portfolio: бот не сможет ссылаться на подтверждённые работы.');
-  }
-  const minPrice = profile.pricing?.minimum_project_price;
-  if (typeof minPrice !== 'number' || !Number.isFinite(minPrice)) {
-    warnings.push('В профиле нет pricing.minimum_project_price: признаки заниженной цены не будут оцениваться.');
   }
   if (!profile.availability?.timezone) {
     warnings.push('В профиле нет availability.timezone: сроки будут оцениваться без учёта пояса исполнителя.');

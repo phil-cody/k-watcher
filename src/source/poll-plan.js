@@ -36,7 +36,7 @@ export function effectiveCategorySelection(selections = []) {
     if (!Array.isArray(item)) continue;
     for (const id of item) {
       const numeric = Number(id);
-      if (Number.isFinite(numeric) && numeric > 0) ids.add(numeric);
+      if (Number.isSafeInteger(numeric) && numeric > 0) ids.add(numeric);
     }
   }
   return ids.size === 0
@@ -69,7 +69,7 @@ export function buildPollPlan({ base = 'https://kwork.ru', selection = null } = 
 
   const ids = [...new Set((Array.isArray(selection) ? selection : [selection])
     .map(Number)
-    .filter((id) => Number.isFinite(id) && id > 0))]
+    .filter((id) => Number.isSafeInteger(id) && id > 0))]
     .sort((a, b) => a - b);
 
   if (ids.length === 0) {
@@ -93,7 +93,7 @@ export function categoryIdOfUrl(url) {
     // Важно: Number(null) === 0, поэтому пустой параметр проверяем до приведения.
     if (value === null || value === '') return null;
     const numeric = Number(value);
-    return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+    return Number.isSafeInteger(numeric) && numeric > 0 ? numeric : null;
   } catch {
     return null;
   }

@@ -317,7 +317,7 @@ test('список команд собирается из текстов и фи
   const all = buildTelegramCommands({ texts });
   assert.ok(all.length >= 6, `ожидался список команд, получено ${all.length}`);
   for (const item of all) {
-    assert.match(item.command, /^[a-z]+$/, `команда должна быть в нижнем регистре: ${item.command}`);
+    assert.match(item.command, /^[a-z0-9_]{1,32}$/, `команда должна быть в нижнем регистре: ${item.command}`);
     assert.ok(item.description.length <= 256, 'описание команды ограничено 256 символами');
     assert.ok(item.description.length > 0);
   }

@@ -22,7 +22,7 @@ import { buildPollPlan, allProjectsUrl } from './source/poll-plan.js';
 import { createLogger } from './util/logger.js';
 import { KworkListingParser } from './parser/job-parser.js';
 import { JobStore } from './storage/job-store.js';
-import { ProfileStore, readTemplateProfile } from './storage/profile-store.js';
+import { ProfileStore } from './storage/profile-store.js';
 import { CategoryPreferences, createCategoryCatalog, applyCategoryName } from './storage/category-store.js';
 import {
   parseCategoryCatalog,
@@ -137,13 +137,10 @@ async function bootstrap({ requireLiveSource = false, rootDir = process.cwd(), l
     texts
   });
 
-  const profileTemplate = await readTemplateProfile(resolve(rootDir, 'config', 'performer-profile.json'));
-
   return {
     config,
     profile,
     profiles,
-    profileTemplate,
     categories,
     categoryCatalog,
     categoryCatalogFile,
@@ -285,7 +282,7 @@ export async function syncTelegramRecipients({ store, telegramState, client = nu
     const chatId =
       telegramState.chatIdOf(userId) ??
       (telegramState.isOwner(userId) ? client?.chatId ?? telegramState.chatId : null);
-    if (!Number.isFinite(Number(chatId))) continue;
+    if (!Number.isSafeInteger(Number(chatId)) || Number(chatId) <= 0 || Number(chatId) !== Number(userId)) continue;
     recipients.push({ userId: Number(userId), chatId: Number(chatId) });
   }
   await store.writeState({ telegram: { recipients } });
@@ -671,7 +668,6 @@ async function main() {
         config,
         profile,
         profiles,
-        profileTemplate,
         categories,
         categoryCatalog,
         categoryCatalogFile,
@@ -721,7 +717,6 @@ async function main() {
         config,
         profile,
         profiles,
-        profileTemplate,
         categories,
         categoryCatalog,
         categoryCatalogFile,

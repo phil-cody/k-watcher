@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 export function normalizeSelection(selection) {
   if (selection === 'all') return 'all';
   if (!Array.isArray(selection)) return null;
-  const ids = [...new Set(selection.map(Number).filter((id) => Number.isFinite(id) && id > 0))];
+  const ids = [...new Set(selection.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
   return ids.sort((a, b) => a - b);
 }
 
@@ -212,7 +212,7 @@ export class CategoryPreferences {
     const candidates = rawIds
       .filter((value) => value !== null && value !== undefined && value !== '')
       .map(Number)
-      .filter((id) => Number.isFinite(id) && id > 0);
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
     if (candidates.length === 0) return true;
     return candidates.some((id) => selection.includes(id));
   }

@@ -215,7 +215,7 @@ async function makeRunner({ dir, recipients, profiles, html }) {
   return { runner, store, sent };
 }
 
-test('каждому пользователю задание уходит со своим профилем и своей ценой', async () => {
+test('задания и запросы черновиков изолированы по пользователям без автоматической сметы', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'peruser-'));
   try {
     const profiles = new ProfileStore({ dataDir: dir });
@@ -254,20 +254,18 @@ test('каждому пользователю задание уходит со �
     for (const item of sent) {
       const button = item.replyMarkup.inline_keyboard[0][0];
       assert.equal(button.text, 'Составить письмо отклика');
+      const funnelButton = item.replyMarkup.inline_keyboard[1][0];
+      assert.equal(funnelButton.text, 'В журнал');
+      assert.equal(funnelButton.callback_data, button.callback_data.replace('proposal:', 'funnel:track:'));
       const request = await store.readProposalRequest(button.callback_data.slice('proposal:'.length));
       assert.equal(request.chatId, item.chatId);
       assert.equal(request.userId, item.chatId);
       assert.ok(request.job.title);
     }
-    // Цифры в отчётах различаются: у второго ставка выше.
-    const firstPrices = toFirst.map((item) => /Оценка по ставке: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
-    const secondPrices = toSecond.map((item) => /Оценка по ставке: (\d[\d\s]*)/.exec(item.text)?.[1]).filter(Boolean);
-    assert.ok(firstPrices.length > 0 && secondPrices.length > 0, 'в сообщениях должна быть цена');
-    const toNumber = (value) => Number(String(value).replace(/\s/g, ''));
-    assert.ok(
-      Math.min(...secondPrices.map(toNumber)) > Math.max(...firstPrices.map(toNumber)),
-      `цена второго исполнителя должна быть выше: ${secondPrices} против ${firstPrices}`
-    );
+    for (const item of sent) {
+      assert.doesNotMatch(item.text, /Оценка по ставке:/);
+      assert.match(item.text, /автоматическая смета не рассчитана/);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

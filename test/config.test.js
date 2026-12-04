@@ -31,7 +31,7 @@ test('рабочая конфигурация загружается и прох
   // Базовый адрес источника: общий список заданий, категории добавляются параметрами.
   assert.equal(config.source.baseUrl, 'https://kwork.ru');
   assert.equal(config.model.provider, 'heuristic');
-  assert.equal(profile.pricing.minimum_project_price, 2000);
+  assert.equal(profile.pricing.minimum_project_price, null);
   assert.equal(validation.ok, true, validation.errors.join('; '));
 });
 

@@ -140,6 +140,8 @@ export function buildEmbeddedBudget(item) {
   return {
     min: priceLimit,
     max,
+    desiredAmount: priceLimit,
+    acceptableAmount: possiblePriceLimit,
     currency: 'RUB',
     text: rawLimit ? `${rawLimit.replace(/\.00$/, '')} ₽${isFrom ? ' (возможна цена выше)' : ''}` : null,
     isRange: false,

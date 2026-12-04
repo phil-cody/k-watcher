@@ -21,8 +21,44 @@ const paths = (list) => list.map((path) => ({ path }));
 
 /** Тексты, у которых ожидается конкретный набор плейсхолдеров. */
 const WITH_PLACEHOLDERS = [
+  // Разбор требований без автоматического вердикта.
+  { path: 'brief.manualReview' },
+  { path: 'brief.content' },
+  { path: 'brief.layout' },
+  { path: 'brief.cms' },
+  { path: 'brief.diagnostics' },
+  { path: 'brief.support' },
+  { path: 'brief.integration' },
+  { path: 'brief.website' },
+  { path: 'brief.listOnly' },
+  { path: 'brief.acceptanceUnknown' },
+  { path: 'brief.availabilityUnknown' },
+  { path: 'brief.descriptionAbsent' },
+  { path: 'brief.budgetAbsent' },
+  { path: 'brief.maximumNotAgreed' },
+  { path: 'brief.scopeQuestion' },
+  { path: 'brief.acceptanceQuestion' },
+  { path: 'brief.cmsQuestion' },
+  { path: 'brief.formQuestion' },
+  { path: 'brief.integrationQuestion' },
+  { path: 'brief.volumeQuestion' },
+  { path: 'brief.cardSource' },
+  { path: 'brief.priceUnknown' },
+  { path: 'brief.deadlineUnknown' },
+  { path: 'brief.greeting' },
+  { path: 'brief.draftContext' , placeholders: ['title'] },
+  { path: 'brief.untitled' },
+  { path: 'brief.draftNextStep' },
+  { path: 'brief.draftFooter' },
+  { path: 'brief.desiredBudget' },
+  { path: 'brief.maximumBudget' },
+  { path: 'brief.requirements' },
+  { path: 'brief.platforms' },
+  { path: 'brief.discussion' },
+
   // Telegram: сообщение по заданию
   { path: 'telegram.newJobHeader' },
+  { path: 'telegram.funnel.button' },
   { path: 'telegram.recommendation' },
   { path: 'telegram.sections.facts' },
   { path: 'telegram.sections.verdict' },
@@ -537,12 +573,13 @@ const WITH_PLACEHOLDERS = [
   { path: 'dashboard.tableId' },
   { path: 'dashboard.tableTitle' },
   { path: 'dashboard.tableVerdict' },
+  { path: 'dashboard.legacyAnalysis' },
   { path: 'dashboard.tableNotified' },
   { path: 'dashboard.tableEmpty' },
   { path: 'dashboard.tableYes' },
   { path: 'dashboard.tableNo' },
   { path: 'dashboard.profileTitle' },
-  { path: 'dashboard.profileLine', placeholders: ['headline', 'minimum', 'currency', 'portfolio'] }
+  { path: 'dashboard.profileLine', placeholders: ['headline', 'portfolio'] }
 ];
 
 export const TEXT_CONTRACT = {
