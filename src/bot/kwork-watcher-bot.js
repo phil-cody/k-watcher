@@ -776,7 +776,6 @@ export class KworkWatcherBot {
     modelUsage = null,
     telegramState = null,
     profiles = null,
-    profileTemplate = null,
     categories = null,
     categoryCatalog = null,
     pendingProfileUploads = null,
@@ -804,8 +803,6 @@ export class KworkWatcherBot {
     this.modelAdapter = modelAdapter;
     this.modelUsage = modelUsage;
     this.profiles = profiles;
-    // Шаблон профиля: отправляется пользователю по /profile template.
-    this.profileTemplate = profileTemplate;
     // Персональные категории заданий.
     this.categories = categories;
     this.categoryCatalog = categoryCatalog;
@@ -1157,8 +1154,10 @@ ${draft}`)) {
   /** Отправка шаблона профиля файлом. */
   async sendProfileTemplate(chatId, userId = chatId) {
     if (!this.client) return false;
-    const template = this.telegramState?.isOwner(userId) ? this.profileTemplate : { text: JSON.stringify({
+    const personal = await this.profileFor(userId);
+    const template = { text: JSON.stringify(personal.source === 'personal' && personal.profile ? personal.profile : {
       profile_version: 3, language: 'ru', headline: '', skills: [], portfolio: [], services: [],
+      pricing: { currency: 'RUB', hourly_rate: null, minimum_project_price: null },
       proposal_preferences: { tone: 'professional_friendly', questions_before_quote: [] }
     }, null, 2) };
     if (!template?.text) {

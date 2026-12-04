@@ -95,8 +95,11 @@ test('меню выполняет действия и собирает пара�
   assert.equal(publicProfile.profile_version, 3);
   assert.deepEqual(publicProfile.portfolio, []);
   assert.doesNotMatch(documents.at(-1).content, /OWNER/);
+  await profiles.save(111, { ...profile('OWNER'), portfolio: [{ name: 'OWN SAVED CASE' }] });
   await input(111, '/profile_template');
-  assert.match(documents.at(-1).content, /OWNER CASE/);
+  assert.match(documents.at(-1).content, /OWN SAVED CASE/);
+  await input(222, '/profile_template');
+  assert.doesNotMatch(documents.at(-1).content, /OWN SAVED CASE/);
   await input(222, '/profile_upload');
   assert.equal(bot.isWaitingForProfile(222), true);
   await input(222, '/cancel');

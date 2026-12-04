@@ -190,7 +190,9 @@ test('/profile template отправляет файл шаблона', async () 
     assert.equal(documents[0].fileName, 'performer-profile.template.json');
     assert.equal(documents[0].chatId, 111);
     const parsed = JSON.parse(documents[0].content);
-    assert.equal(parsed.pricing.hourly_rate, realProfile.pricing.hourly_rate);
+    assert.equal(parsed.pricing.hourly_rate, null);
+    assert.deepEqual(parsed.portfolio, []);
+    assert.equal(parsed.profile_version, 3);
   } finally {
     await cleanup();
   }
