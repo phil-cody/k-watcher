@@ -255,7 +255,7 @@ test('задания и запросы черновиков изолирован
       const button = item.replyMarkup.inline_keyboard[0][0];
       assert.equal(button.text, 'Составить письмо отклика');
       const funnelButton = item.replyMarkup.inline_keyboard[1][0];
-      assert.equal(funnelButton.text, 'В воронку');
+      assert.equal(funnelButton.text, 'В журнал');
       assert.equal(funnelButton.callback_data, button.callback_data.replace('proposal:', 'funnel:track:'));
       const request = await store.readProposalRequest(button.callback_data.slice('proposal:'.length));
       assert.equal(request.chatId, item.chatId);
