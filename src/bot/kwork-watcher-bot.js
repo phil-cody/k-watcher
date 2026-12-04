@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto';
 import { resolveCategoryInput } from '../storage/category-store.js';
 import { buildPollPlan, allProjectsUrl } from '../source/poll-plan.js';
 import { createTexts, format } from '../texts/texts.js';
-import { dispatchFunnel } from '../telegram/funnel-command.js';
+import { dispatchFunnel, funnelLeadMessage } from '../telegram/funnel-command.js';
+import { runFunnel } from '../funnel.js';
 
 /** Описание плана опроса — показывается пользователю перед живым запуском. */
 export function describePlan(config, { texts = null, selection = null } = {}) {
@@ -468,9 +469,10 @@ export async function dispatchCommand(
         return { action: null, reply: 'Журнал доступен зарегистрированному пользователю в личном чате с ботом.' };
       }
       try {
-        return { action: 'funnel', reply: await dispatchFunnel(args, { dataDir: config.dataDir, userId: fromUserId }) };
+        return { action: 'funnel', reply: await dispatchFunnel(args, { dataDir: config.dataDir, userId: fromUserId }),
+          replyOptions: { parseMode: null } };
       } catch (error) {
-        return { action: null, reply: `Журнал не изменён: ${error.message}` };
+        return { action: null, reply: `Журнал не изменён: ${error.message}`, replyOptions: { parseMode: null } };
       }
     }
     case 'start':
@@ -867,7 +869,34 @@ ${draft}`)) {
     }
   }
 
+  async handleFunnelCallback({ callbackId, callbackData, fromId, chatId }) {
+    const match = /^funnel:(track|drafted|sent|replied|ordered|completed|reviewed):([a-f0-9-]{36})$/.exec(callbackData ?? '');
+    const approved = this.telegramState?.isApproved(fromId) ?? (Number(fromId) === this.ownerId);
+    const privateChat = Number(chatId) === Number(fromId) && Number.isSafeInteger(Number(fromId)) && Number(fromId) > 0;
+    const request = approved && privateChat && match && await this.store.readProposalRequest(match[2]);
+    const allowed = request && request.userId === fromId && request.chatId === chatId;
+    await this.client.call('answerCallbackQuery', {
+      callback_query_id: callbackId,
+      text: this.texts.t(`telegram.proposal.${allowed ? 'accepted' : 'unavailable'}`)
+    }).catch(() => {});
+    if (!allowed) return;
+    try {
+      const id = request.job.id ? String(request.job.id) :
+        `url-${createHash('sha256').update(request.job.url ?? match[2]).digest('hex')}`;
+      const args = match[1] === 'track'
+        ? ['track', `--id=${id}`, `--title=${request.job.title}`, ...(request.job.url ? [`--url=${request.job.url}`] : [])]
+        : ['stage', `--id=${id}`, `--stage=${match[1]}`];
+      const report = await runFunnel([...args, `--account=${fromId}`, `--data-dir=${this.config.dataDir}`],
+        { now: new Date(this.now()).toISOString() });
+      const { text, replyMarkup } = funnelLeadMessage(report.leads.find((lead) => lead.id === id), match[2]);
+      await this.reply(chatId, text, { parseMode: null, replyMarkup });
+    } catch (error) {
+      await this.reply(chatId, `Журнал не изменён: ${error.message}`, { parseMode: null });
+    }
+  }
+
   async handleIncoming(message) {
+    if (message.callbackData?.startsWith('funnel:') && message.callbackId) return this.handleFunnelCallback(message);
     if (message.callbackId) return this.handleProposalCallback(message);
     // Первое сообщение делает чат известным: без этого уведомления отправлять некуда.
     if (this.client && !this.client.chatId && message.chatId) {
@@ -917,7 +946,7 @@ ${draft}`)) {
     // Ответ отправляем через reply: сбой сети или блокировки чата не должен
     // прерывать обработку команды — действие уже выполнено, запись состояния будет ниже.
     if (this.client && result.reply) {
-      await this.reply(message.chatId, result.reply);
+      await this.reply(message.chatId, result.reply, result.replyOptions ?? {});
     }
     // /profile upload — ждём файл от этого пользователя 5 минут.
     if (result.action === 'profile-upload' && Number.isFinite(Number(message.fromId))) {

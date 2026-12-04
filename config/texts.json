@@ -86,6 +86,9 @@
       "jobWithoutTitle": "Задание без заголовка",
       "unknownDueToMissing": "В профиле не заполнено: {fields}.",
       "explicitlyExcluded": "В карточке есть формулировка с исключением «{phrase}»."
+    },
+    "funnel": {
+      "button": "В воронку"
     }
   },
   "source": {

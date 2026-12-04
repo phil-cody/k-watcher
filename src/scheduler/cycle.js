@@ -89,7 +89,10 @@ export function createCycleRunner({
       const options = chatId ? { chatId, parseMode: 'HTML' } : { parseMode: 'HTML' };
       if (proposalId && index === list.length - 1) {
         options.replyMarkup = {
-          inline_keyboard: [[{ text: t('telegram.proposal.button'), callback_data: `proposal:${proposalId}` }]]
+          inline_keyboard: [
+            [{ text: t('telegram.proposal.button'), callback_data: `proposal:${proposalId}` }],
+            [{ text: t('telegram.funnel.button'), callback_data: `funnel:track:${proposalId}` }]
+          ]
         };
       }
       await notifier.sendMessage(list[index], options);

@@ -58,6 +58,7 @@ const WITH_PLACEHOLDERS = [
 
   // Telegram: сообщение по заданию
   { path: 'telegram.newJobHeader' },
+  { path: 'telegram.funnel.button' },
   { path: 'telegram.recommendation' },
   { path: 'telegram.sections.facts' },
   { path: 'telegram.sections.verdict' },
