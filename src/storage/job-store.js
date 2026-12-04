@@ -259,7 +259,8 @@ export class JobStore {
       index: resolve(dataDir, files.seenIndexFile ?? 'seen-index.json'),
       processed: resolve(dataDir, files.processedJobsFile ?? 'processed-jobs.jsonl'),
       state: resolve(dataDir, files.stateFile ?? 'state.json'),
-      messages: resolve(dataDir, files.messagesLogFile ?? 'messages-log.jsonl')
+      messages: resolve(dataDir, files.messagesLogFile ?? 'messages-log.jsonl'),
+      deliveries: resolve(dataDir, 'notification-receipts.json')
     };
     this.logger = logger;
     this.index = null;
@@ -269,6 +270,7 @@ export class JobStore {
   async init() {
     await mkdir(this.dataDir, { recursive: true });
     this.index = await this.readIndex();
+    await this.initDeliveries();
     return this;
   }
 
@@ -293,6 +295,55 @@ export class JobStore {
       // Повреждённый индекс — не повод молча начинать заново: сообщаем наверх.
       throw new Error(`Не удалось прочитать индекс дедупликации ${this.paths.index}: ${error.message}`);
     }
+  }
+
+  /** Delivery is personal; the listing index alone cannot say who received a job. */
+  async initDeliveries() {
+    if (existsSync(this.paths.deliveries)) {
+      const parsed = JSON.parse(await readFile(this.paths.deliveries, 'utf8'));
+      if (parsed.version !== 1 || !parsed.users || typeof parsed.users !== 'object' || Array.isArray(parsed.users)) {
+        throw new Error('Повреждён учёт доставки уведомлений; данные не сброшены.');
+      }
+      this.deliveries = parsed;
+      return;
+    }
+    this.deliveries = { version: 1, users: {}, legacyBaseline: {} };
+    // Existing successful sends are recovered without replaying the listing to old users.
+    if (existsSync(this.paths.messages)) {
+      const lines = (await readFile(this.paths.messages, 'utf8')).split('\n');
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let event;
+        try { event = JSON.parse(line); } catch { continue; }
+        if (event.notified !== true || !Number.isSafeInteger(event.userId) || event.userId <= 0) continue;
+        const keys = keyIdsForJob({ id: event.jobId, url: event.url });
+        this.deliveries.users[event.userId] ??= {};
+        for (const key of keys) this.deliveries.users[event.userId][key] = true;
+      }
+    }
+    const state = await this.readState();
+    for (const recipient of state.telegram?.recipients ?? []) {
+      const id = Number(recipient.userId);
+      if (!Number.isSafeInteger(id) || id <= 0 || this.deliveries.users[id] || !existsSync(resolve(this.dataDir, 'profiles', `${id}.json`))) continue;
+      // Older versions may have no recipient log. Preserve their existing index as a
+      // migration baseline, not a fabricated delivery history or funnel event.
+      this.deliveries.legacyBaseline[id] = Object.fromEntries(
+        Object.entries(this.index.keys).flatMap(([type, entries]) => Object.keys(entries).map(key => [`${type}:${key}`, true]))
+      );
+    }
+    await writeJsonAtomic(this.paths.deliveries, this.deliveries);
+  }
+
+  isNotified(job, userId) {
+    const keys = keyIdsForJob(job);
+    return keys.some(key => this.deliveries.users[userId]?.[key] || this.deliveries.legacyBaseline?.[userId]?.[key]);
+  }
+
+  async markNotified(job, userId) {
+    if (!Number.isSafeInteger(Number(userId)) || Number(userId) <= 0) throw new Error('Неизвестен получатель уведомления.');
+    this.deliveries.users[userId] ??= {};
+    for (const key of keyIdsForJob(job)) this.deliveries.users[userId][key] = true;
+    await writeJsonAtomic(this.paths.deliveries, this.deliveries);
   }
 
   /** Есть ли задание в индексе. */

@@ -38,7 +38,9 @@ export function buildOpportunityBrief(job, profile, { texts = null } = {}) {
   if (maximum !== null && maximum !== desired) unknown.push(t('maximumNotAgreed'));
   const questions = [t('scopeQuestion'), t('acceptanceQuestion')];
   if (workTypes.some(({ id }) => id === 'cms')) questions.unshift(t('cmsQuestion'));
-  if (/форм|заявк/iu.test(source)) questions.unshift(t('formQuestion'));
+  const mentionsForm = /(?:^|[^\p{L}])(?:форм(?:а|ы|у|е|ой|ами|ах)|заявк[а-яё]*)(?=$|[^\p{L}])/iu.test(source);
+  const onlineFormContext = workTypes.some(({ id }) => ['website', 'cms', 'integration'].includes(id)) || /html|форм[а-яё]*\s+(?:заяв|обратн|заказ)|отправ[а-яё]*\s+(?:заяв|форм)/iu.test(source);
+  if (mentionsForm && onlineFormContext) questions.unshift(t('formQuestion'));
   if (workTypes.some(({ id }) => id === 'integration')) questions.unshift(t('integrationQuestion'));
   if (/\d+\s*(?:карточ|товар|страниц)/iu.test(source)) questions.unshift(t('volumeQuestion'));
   const facts = ['title', 'url', 'description'].map((field) => ({ field, value: job[field] ?? null, source: t('cardSource') }));

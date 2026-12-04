@@ -199,6 +199,8 @@ export class TelegramClient {
         name: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || null
       };
 
+      // Profiles, categories and notifications belong to private user chats only.
+      if (this.telegramState && (!Number.isSafeInteger(fromId) || fromId <= 0 || chatId !== fromId)) continue;
       if (this.telegramState) {
         this.telegramState.rememberUser(user);
         const approved = this.telegramState.isApproved(fromId);
@@ -218,6 +220,10 @@ export class TelegramClient {
             username: user.username,
             name: user.name
           });
+        }
+        if (approved) {
+          isNewUser = this.telegramState.markNewUser(fromId);
+          if (isNewUser) await this.telegramState.save();
         }
         if (!this.chatId && chatId) this.chatId = chatId;
         messages.push({

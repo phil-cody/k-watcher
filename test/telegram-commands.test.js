@@ -218,7 +218,7 @@ test('меню владельца шире общего и содержит то
 
   assert.equal(general.includes('users'), false, '/users не должен быть в общем меню');
   // Владельцу дополнительно доступны список пользователей и статистика расхода.
-  assert.deepEqual(owner.filter((command) => !general.includes(command)), ['usage', 'users']);
+  assert.deepEqual(owner.filter((command) => !general.includes(command)), ['usage', 'users', 'pause', 'resume']);
   for (const command of general) assert.ok(owner.includes(command), `${command} должен остаться в меню владельца`);
 });
 

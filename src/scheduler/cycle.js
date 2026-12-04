@@ -55,7 +55,14 @@ export function createCycleRunner({
   }
 
   async function writePending(items) {
-    await store.writeState({ pendingNotifications: items.slice(-PENDING_LIMIT) });
+    const counts = new Map();
+    const kept = [...items].reverse().filter(entry => {
+      const key = entry.userId ?? `chat:${entry.chatId ?? 'single'}`;
+      const count = counts.get(key) ?? 0;
+      counts.set(key, count + 1);
+      return count < PENDING_LIMIT;
+    }).reverse();
+    await store.writeState({ pendingNotifications: kept });
   }
 
   /**
@@ -108,6 +115,7 @@ export function createCycleRunner({
   async function resolveRecipients() {
     // recipients может быть массивом или функцией: список доступа меняется во время работы.
     const resolved = typeof recipients === 'function' ? await recipients() : recipients;
+    if (recipients !== null && (!Array.isArray(resolved) || resolved.length === 0)) return [];
     if (!Array.isArray(resolved) || resolved.length === 0) {
       return [
         {
@@ -121,8 +129,9 @@ export function createCycleRunner({
     const list = [];
     for (const entry of resolved) {
       const userId = Number(entry.userId ?? entry);
-      if (!Number.isFinite(userId)) continue;
+      if (!Number.isSafeInteger(userId) || userId <= 0) continue;
       const chatId = Number.isFinite(Number(entry.chatId)) ? Number(entry.chatId) : null;
+      if (chatId !== userId) continue;
       const found = profiles?.get ? await profiles.get(userId) : { profile: profile ?? null, source: null };
       list.push({
         userId,
@@ -143,8 +152,15 @@ export function createCycleRunner({
     if (!notifier) return;
     const pending = await readPending();
     if (pending.length === 0) return;
+    const audience = recipients !== null ? await resolveRecipients() : null;
     const stillPending = [];
     for (const entry of pending) {
+      const pendingJob = entry.job ?? { id: entry.jobId, url: entry.url };
+      if (audience) {
+        const recipient = audience.find(item => item.userId === entry.userId && item.chatId === entry.chatId);
+        if (!recipient?.profile || (categories && !(await categories.matches(recipient.userId, pendingJob)))) continue;
+        if (store.isNotified(pendingJob, recipient.userId)) continue;
+      }
       try {
         const messages = entry.messages ?? (entry.text ? [entry.text] : []);
         const legacyDraftIndex = messages.findIndex((part) => part.includes(t('telegram.sections.draft')));
@@ -153,6 +169,7 @@ export function createCycleRunner({
         }
         if (entry.job && !entry.proposalId) entry.proposalId = await store.saveProposalRequest(entry.job, entry);
         await deliver(messages.filter(Boolean), entry);
+        if (entry.userId) await store.markNotified(pendingJob, entry.userId);
         summary.retried += 1;
       } catch (error) {
         stillPending.push(entry);
@@ -210,6 +227,11 @@ export function createCycleRunner({
     }
 
     const plan = buildPollPlan({ base, selection: effectiveCategorySelection(selections).selection });
+    // A broad audience must not remove the category pages another user selected.
+    const explicit = effectiveCategorySelection(selections.filter(Array.isArray)).selection;
+    if (plan.mode === 'all' && Array.isArray(explicit) && explicit.length) {
+      plan.urls.push(...buildPollPlan({ base, selection: explicit }).urls);
+    }
     return { plan };
   }
 
@@ -349,6 +371,7 @@ export function createCycleRunner({
 
         // 1. Отбираем задания, которых ещё нет в индексе.
         const fresh = [];
+        const pageAudience = await resolveRecipients();
         for (const job of jobs) {
           // Задание видели в выдаче: ключ сохраняем от очистки.
           for (const keyId of keyIdsForJob(job)) seenKeys.add(keyId);
@@ -361,7 +384,7 @@ export function createCycleRunner({
               matchedBy: duplicateCheck.matchedBy,
               probableMatch: duplicateCheck.probableMatch
             });
-            continue;
+            if (!pageAudience.some(recipient => recipient.userId && recipient.profile && !store.isNotified(job, recipient.userId))) continue;
           }
           fresh.push(job);
         }
@@ -378,12 +401,13 @@ export function createCycleRunner({
 
         // 2. Новые задания анализируем и отправляем отдельно для каждого пользователя:
         //    у каждого свой профиль, а значит свой вердикт, цена и черновик отклика.
-        const audience = await resolveRecipients();
+        const audience = pageAudience;
         for (const job of fresh) {
-          summary.newJobs += 1;
+          if (!store.isProcessed(job).isDuplicate) summary.newJobs += 1;
           let delivered = false;
 
           for (const recipient of audience) {
+            if (recipient.userId && store.isNotified(job, recipient.userId)) continue;
             // Категории у каждого свои: задание из чужой категории не анализируем
             // и не отправляем, чтобы не тратить время и квоту модели.
             if (categories && recipient.userId) {
@@ -408,6 +432,11 @@ export function createCycleRunner({
               continue;
             }
 
+            const jobKeys = keyIdsForJob(job);
+            const queued = recipient.userId && (await readPending()).some(entry => entry.userId === recipient.userId &&
+              keyIdsForJob(entry.job ?? { id: entry.jobId, url: entry.url }).some(key => jobKeys.includes(key)));
+            if (queued) continue;
+
             const analysis = await analyzeReport(job, recipient.profile, {
               modelAdapter,
               config,
@@ -423,6 +452,7 @@ export function createCycleRunner({
                 proposalId = await store.saveProposalRequest(job, recipient);
               }
               await deliver(messages, { chatId: recipient.chatId, proposalId });
+              if (recipient.userId) await store.markNotified(job, recipient.userId);
               delivered = true;
               summary.sent += 1;
               await store.appendMessageLog({
@@ -449,7 +479,7 @@ export function createCycleRunner({
                 verdict: analysis.verdict,
                 messages,
                 proposalId,
-                ...(proposalId === null && recipient.userId && recipient.chatId ? { job } : {}),
+                job,
                 failedAt: now().toISOString(),
                 reason: error.message
               });

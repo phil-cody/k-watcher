@@ -112,10 +112,10 @@ export function buildPrompt(job, analysis, profile, { texts = null, mode = 'repo
         analysisVersion: analysis.analysisVersion
       }),
       profile: JSON.stringify({
-        headline: analysis.analysisVersion === 2 ? undefined : profile?.headline,
-        skills: analysis.analysisVersion === 2 ? undefined : profile?.skills,
+        headline: analysis.analysisVersion === 2 && !(profile?.profile_version >= 3) ? undefined : profile?.headline,
+        skills: analysis.analysisVersion === 2 && !(profile?.profile_version >= 3) ? undefined : profile?.skills,
         portfolio: profile?.portfolio?.map(({ name, description, stack }) => ({ name, description, stack })),
-        services: analysis.analysisVersion === 2 ? undefined : profile?.services,
+        services: analysis.analysisVersion === 2 && !(profile?.profile_version >= 3) ? undefined : profile?.services,
         tone: profile?.proposal_preferences?.tone,
         excluded_work: analysis.analysisVersion === 2 ? undefined : profile?.excluded_work,
         pricing: analysis.analysisVersion === 2 ? undefined : profile?.pricing,

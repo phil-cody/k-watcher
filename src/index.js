@@ -285,7 +285,7 @@ export async function syncTelegramRecipients({ store, telegramState, client = nu
     const chatId =
       telegramState.chatIdOf(userId) ??
       (telegramState.isOwner(userId) ? client?.chatId ?? telegramState.chatId : null);
-    if (!Number.isFinite(Number(chatId))) continue;
+    if (!Number.isSafeInteger(Number(chatId)) || Number(chatId) <= 0 || Number(chatId) !== Number(userId)) continue;
     recipients.push({ userId: Number(userId), chatId: Number(chatId) });
   }
   await store.writeState({ telegram: { recipients } });
